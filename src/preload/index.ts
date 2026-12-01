@@ -30,7 +30,8 @@ const api: WorkRecordApi = {
   },
   projects: {
     list: () => ipcRenderer.invoke('projects:list'),
-    create: (name) => ipcRenderer.invoke('projects:create', name),
+    create: (name, preset, categories) =>
+      ipcRenderer.invoke('projects:create', name, preset, categories),
     read: (name) => ipcRenderer.invoke('projects:read', name),
     addCategory: (name, category) => ipcRenderer.invoke('projects:add-category', name, category),
     setStatus: (name, status) => ipcRenderer.invoke('projects:set-status', name, status),

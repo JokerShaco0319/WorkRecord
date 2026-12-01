@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ProjectSummary } from '@shared/api'
+import {
+  PROJECT_PRESETS,
+  categoriesForPreset,
+  type ProjectPresetKey
+} from '@shared/md/project'
 import ProjectDetail from './ProjectDetail'
 
 const PALETTE = ['#2f6b5f', '#4f6a8a', '#8a6a4a', '#7a5c7e', '#4f7a52']
@@ -28,7 +33,16 @@ export default function ProjectsView() {
   const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState<'active' | 'archived' | 'all'>('active')
   const [name, setName] = useState('')
+  const [preset, setPreset] = useState<ProjectPresetKey>('developer')
+  const [customCategories, setCustomCategories] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  function resetCreate(): void {
+    setCreating(false)
+    setName('')
+    setPreset('developer')
+    setCustomCategories('')
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -53,9 +67,15 @@ export default function ProjectsView() {
     const value = name.trim()
     if (!value) return
     try {
-      const project = await window.api.projects.create(value)
-      setName('')
-      setCreating(false)
+      const categories =
+        preset === 'custom'
+          ? customCategories
+              .split(/[,，、;；]+/)
+              .map((item) => item.trim())
+              .filter(Boolean)
+          : undefined
+      const project = await window.api.projects.create(value, preset, categories)
+      resetCreate()
       setError(null)
       await refresh()
       setSelected(project.name)
@@ -119,7 +139,10 @@ export default function ProjectsView() {
               <button
                 type="button"
                 data-action="project-new"
-                onClick={() => setCreating((open) => !open)}
+                onClick={() => {
+                  if (creating) resetCreate()
+                  else setCreating(true)
+                }}
                 className="h-7 rounded-md bg-accent px-3 text-[11px] font-medium text-white transition hover:brightness-110"
               >
                 新建项目
@@ -128,42 +151,96 @@ export default function ProjectsView() {
           </div>
 
           {creating && (
-            <div className="mt-4 flex items-center gap-2">
-              <input
-                autoFocus
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    void create()
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setCreating(false)
-                    setName('')
-                  }
-                }}
-                placeholder="项目名称"
-                className="h-8 w-64 rounded-lg border border-accent/40 bg-surface px-2.5 text-[13px] outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => void create()}
-                className="h-8 rounded-lg bg-accent px-3 text-[12px] font-medium text-white transition hover:brightness-110"
-              >
-                创建
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCreating(false)
-                  setName('')
-                }}
-                className="h-8 rounded-lg px-2 text-[12px] text-muted transition-colors hover:text-ink"
-              >
-                取消
-              </button>
+            <div className="mt-4 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  autoFocus
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      void create()
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      resetCreate()
+                    }
+                  }}
+                  placeholder="项目名称"
+                  className="h-8 w-64 rounded-lg border border-accent/40 bg-surface px-2.5 text-[13px] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void create()}
+                  className="h-8 rounded-lg bg-accent px-3 text-[12px] font-medium text-white transition hover:brightness-110"
+                >
+                  创建
+                </button>
+                <button
+                  type="button"
+                  onClick={resetCreate}
+                  className="h-8 rounded-lg px-2 text-[12px] text-muted transition-colors hover:text-ink"
+                >
+                  取消
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-muted">分类预设</span>
+                {PROJECT_PRESETS.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-action={`project-preset-${item.key}`}
+                    title={item.description}
+                    onClick={() => setPreset(item.key)}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                      preset === item.key
+                        ? 'border-accent bg-accent-soft font-medium text-accent'
+                        : 'border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-action="project-preset-custom"
+                  onClick={() => setPreset('custom')}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                    preset === 'custom'
+                      ? 'border-accent bg-accent-soft font-medium text-accent'
+                      : 'border-line text-muted hover:text-ink'
+                  }`}
+                >
+                  自定义
+                </button>
+                <span className="text-[11px] text-muted/70">
+                  {preset === 'custom'
+                    ? '用逗号分隔；留空则创建后手动添加'
+                    : categoriesForPreset(preset)?.join(' · ')}
+                </span>
+              </div>
+
+              {preset === 'custom' && (
+                <input
+                  value={customCategories}
+                  onChange={(event) => setCustomCategories(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      void create()
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      resetCreate()
+                    }
+                  }}
+                  placeholder="分类名称，用逗号分隔（可留空）"
+                  className="h-8 w-full max-w-[420px] rounded-lg border border-line bg-surface px-2.5 text-[12px] outline-none focus:border-accent/50"
+                />
+              )}
             </div>
           )}
 

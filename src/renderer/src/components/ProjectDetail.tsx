@@ -174,7 +174,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
   async function submitCategory(): Promise<void> {
     const value = newCategory.trim()
-    if (!value || !category) return
+    if (!value) return
     try {
       const next = await window.api.projects.addCategory(name, value)
       setDetail(next)

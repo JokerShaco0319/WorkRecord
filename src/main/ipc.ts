@@ -19,7 +19,8 @@ import type {
 import { formatDateKey, formatTimeHm, monthKeyForDate } from '@shared/date'
 import { metaKey } from '@shared/fileMeta'
 import { sanitizeUiLayout, type UiLayout } from '@shared/layout'
-import type { ProjectStatus } from '@shared/md/project'
+import type { ProjectStatus, ProjectPresetKey } from '@shared/md/project'
+import { categoriesForPreset } from '@shared/md/project'
 import type { DayDoc, EntryInput, EntryTarget } from '@shared/md/month'
 import type { UpdateSource } from '@shared/update'
 import {
@@ -403,11 +404,29 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return listProjects(vaultPath)
   })
 
-  ipcMain.handle('projects:create', async (_event, name: string): Promise<ProjectDetail> => {
-    const vaultPath = await requireVault()
-    await createProject(vaultPath, name, formatDateKey(new Date()))
-    return readProject(vaultPath, name.trim())
-  })
+  ipcMain.handle(
+    'projects:create',
+    async (
+      _event,
+      name: string,
+      preset: ProjectPresetKey = 'developer',
+      categories?: string[]
+    ): Promise<ProjectDetail> => {
+      const vaultPath = await requireVault()
+      const presetCategories = categoriesForPreset(preset)
+      if (!presetCategories) throw new Error(`未知的项目预设：${preset}`)
+
+      const list =
+        preset === 'custom'
+          ? Array.isArray(categories)
+            ? categories.filter((item): item is string => typeof item === 'string')
+            : []
+          : presetCategories
+
+      await createProject(vaultPath, name, formatDateKey(new Date()), list)
+      return readProject(vaultPath, name.trim())
+    }
+  )
 
   ipcMain.handle('projects:read', async (_event, name: string): Promise<ProjectDetail> => {
     const vaultPath = await requireVault()

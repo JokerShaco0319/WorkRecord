@@ -77,6 +77,22 @@ describe('createProject / readProject', () => {
 
     expect((await readProject(vault, '项目A')).categories).toContain('会议纪要')
   })
+
+  it('按自定义分类创建项目', async () => {
+    await createProject(vault, '项目A', '2026-11-16', ['计划', '会议纪要', '交付物'])
+
+    const project = await readProject(vault, '项目A')
+    expect(project.categories).toEqual(['计划', '会议纪要', '交付物'])
+    expect(project.folders).toEqual([])
+  })
+
+  it('允许创建没有分类的项目，并可添加第一个分类', async () => {
+    await createProject(vault, '项目A', '2026-11-16', [])
+    expect((await readProject(vault, '项目A')).categories).toEqual([])
+
+    await addCategory(vault, '项目A', '计划', '2026-11-16')
+    expect((await readProject(vault, '项目A')).categories).toEqual(['计划'])
+  })
 })
 
 describe('addCategory', () => {

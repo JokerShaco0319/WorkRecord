@@ -76,16 +76,20 @@ export function resolveInsideCategory(
 export async function createProject(
   vaultPath: string,
   name: string,
-  created: string
+  created: string,
+  categories: string[] = DEFAULT_CATEGORIES
 ): Promise<void> {
   const dir = projectDirPath(vaultPath, name)
   if (existsSync(dir)) throw new Error('同名项目已存在')
 
+  const cleaned = [...new Set(categories.map((category) => assertSegment(category, '分类名')))]
+  if (cleaned.length > 20) throw new Error('分类数量不能超过 20 个')
+
   await mkdir(dir, { recursive: true })
-  for (const category of DEFAULT_CATEGORIES) {
+  for (const category of cleaned) {
     await mkdir(join(dir, category), { recursive: true })
   }
-  await writeFile(join(dir, PROJECT_FILE), projectTemplate(name.trim(), created), 'utf-8')
+  await writeFile(join(dir, PROJECT_FILE), projectTemplate(name.trim(), created, cleaned), 'utf-8')
 }
 
 interface WalkedFile {

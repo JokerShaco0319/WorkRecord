@@ -1,5 +1,5 @@
 import type { DayDoc, EntryInput, EntryTarget } from './md/month'
-import type { ProjectStatus } from './md/project'
+import type { ProjectStatus, ProjectPresetKey } from './md/project'
 import type { Quadrant, TodoDoc, TodoInput, TodoTarget } from './md/todo'
 import type { ArchiveItem, ArchiveTarget } from './md/todoArchive'
 import type { UiLayout } from './layout'
@@ -206,7 +206,11 @@ export interface WorkRecordApi {
   }
   projects: {
     list(): Promise<ProjectSummary[]>
-    create(name: string): Promise<ProjectDetail>
+    create(
+      name: string,
+      preset: ProjectPresetKey,
+      categories?: string[]
+    ): Promise<ProjectDetail>
     read(name: string): Promise<ProjectDetail>
     addCategory(name: string, category: string): Promise<ProjectDetail>
     setStatus(name: string, status: ProjectStatus): Promise<ProjectDetail>

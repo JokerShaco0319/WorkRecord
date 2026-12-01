@@ -1,5 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { parseProject, projectTemplate, setStatusInRaw } from './project'
+import {
+  categoriesForPreset,
+  DEFAULT_CATEGORIES,
+  PROJECT_PRESETS,
+  parseProject,
+  projectTemplate,
+  setStatusInRaw
+} from './project'
+
+describe('项目分类预设', () => {
+  it('默认模板使用程序员分类', () => {
+    expect(parseProject(projectTemplate('项目A', '2026-12-02')).meta.categories).toEqual(
+      DEFAULT_CATEGORIES
+    )
+  })
+
+  it('自定义分类写入模板并可解析', () => {
+    const raw = projectTemplate('项目A', '2026-12-02', ['计划', '会议纪要', '交付物'])
+    expect(parseProject(raw).meta.categories).toEqual(['计划', '会议纪要', '交付物'])
+  })
+
+  it('空分类保持为空，不回落默认分类', () => {
+    expect(parseProject(projectTemplate('项目A', '2026-12-02', [])).meta.categories).toEqual([])
+  })
+
+  it('预设分类按角色返回，未知预设返回 null', () => {
+    expect(PROJECT_PRESETS.map((preset) => preset.key)).toEqual([
+      'developer',
+      'manager',
+      'product'
+    ])
+    expect(categoriesForPreset('manager')).toContain('会议纪要')
+    expect(categoriesForPreset('product')).toContain('原型')
+    expect(categoriesForPreset('custom')).toEqual([])
+    expect(categoriesForPreset('unknown' as 'developer')).toBeNull()
+  })
+})
 
 describe('项目状态', () => {
   it('新建模板默认为进行中', () => {
