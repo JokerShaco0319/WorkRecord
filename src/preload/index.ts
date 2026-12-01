@@ -50,17 +50,29 @@ const api: WorkRecordApi = {
     open: (project, category, path) => ipcRenderer.invoke('files:open', project, category, path),
     reveal: (project, category, path) =>
       ipcRenderer.invoke('files:reveal', project, category, path),
-    trash: (project, category, path) => ipcRenderer.invoke('files:trash', project, category, path),
     rename: (project, category, path, newName) =>
       ipcRenderer.invoke('files:rename', project, category, path, newName),
     renameFolder: (project, category, path, newName) =>
       ipcRenderer.invoke('files:rename-folder', project, category, path, newName),
-    move: (project, category, path, toCategory) =>
-      ipcRenderer.invoke('files:move', project, category, path, toCategory),
-    archive: (project, category, path) =>
-      ipcRenderer.invoke('files:archive', project, category, path),
-    archiveFolder: (project, category, path) =>
-      ipcRenderer.invoke('files:archive-folder', project, category, path),
+    moveMany: (project, files, toCategory, toPath) =>
+      ipcRenderer.invoke('files:move-many', project, files, toCategory, toPath),
+    archiveMany: (project, items) =>
+      ipcRenderer.invoke('files:archive-many', project, items),
+    trashMany: (project, items) => ipcRenderer.invoke('files:trash-many', project, items),
+    transfer: (sourceProject, items, targetProject, targetCategory, targetPath, mode) =>
+      ipcRenderer.invoke(
+        'files:transfer',
+        sourceProject,
+        items,
+        targetProject,
+        targetCategory,
+        targetPath,
+        mode
+      ),
+    updateMeta: (project, refs, patch) =>
+      ipcRenderer.invoke('files:update-meta', project, refs, patch),
+    togglePinned: (project, folder) =>
+      ipcRenderer.invoke('files:toggle-pinned', project, folder),
     listArchived: (project) => ipcRenderer.invoke('files:list-archived', project),
     restoreArchived: (project, id) =>
       ipcRenderer.invoke('files:restore-archived', project, id),

@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join, posix } from 'node:path'
 import type { ArchiveEntry, ArchiveFileEntry } from '@shared/api'
 import { extractRawLinks, isLinkSource, resolveProjectLink } from './links'
+import { removeMetaPrefix, updateFileMeta } from './fileMeta'
 import { assertRelativePath, assertSegment, projectDirPath } from './projects'
 
 const ARCHIVE_ROOT = '.archive'
@@ -288,6 +289,11 @@ export async function archiveNode(
     copies
   })
   await writeManifest(root, manifest)
+
+  await updateFileMeta(vaultPath, project, (doc) => {
+    for (const path of moves) removeMetaPrefix(doc, path)
+    removeMetaPrefix(doc, nodePath)
+  })
 }
 
 async function listFilesUnder(root: string, base: string): Promise<ArchiveFileEntry[]> {

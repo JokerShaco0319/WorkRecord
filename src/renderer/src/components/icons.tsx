@@ -157,3 +157,108 @@ export function GearIcon({ className }: IconProps) {
     </svg>
   )
 }
+
+export function StarIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M8 2.2l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11l-3.4 1.7.7-3.8L2.5 6.2l3.8-.5z" />
+    </svg>
+  )
+}
+
+export function StarFilledIcon({ className }: IconProps) {
+  return (
+    <svg {...base} fill="currentColor" className={className} aria-hidden="true">
+      <path d="M8 2.2l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11l-3.4 1.7.7-3.8L2.5 6.2l3.8-.5z" />
+    </svg>
+  )
+}
+
+export function PinIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M9.5 2.5l4 4-1.8.7-.7 2.1-2.9 2.9H6L4.6 10.8l2.9-2.9 2.1-.7z" />
+      <path d="M7.4 10.6L2.5 15.5" />
+    </svg>
+  )
+}
+
+export function PinFilledIcon({ className }: IconProps) {
+  return (
+    <svg {...base} fill="currentColor" className={className} aria-hidden="true">
+      <path d="M9.5 2.5l4 4-1.8.7-.7 2.1-2.9 2.9H6L4.6 10.8l2.9-2.9 2.1-.7z" />
+    </svg>
+  )
+}
+
+export function TagIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M2.5 2.5h5l6 6-5 5-6-6z" />
+      <circle cx="5" cy="5" r=".9" />
+    </svg>
+  )
+}
+
+export function CopyIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="5" y="2.5" width="8.5" height="8.5" rx="1.5" />
+      <path d="M10.5 13.5H4A1.5 1.5 0 0 1 2.5 12V5" />
+    </svg>
+  )
+}
+
+export function ScissorsIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <circle cx="4" cy="4" r="1.6" />
+      <circle cx="4" cy="12" r="1.6" />
+      <path d="M5.2 5.2L13.5 13M5.2 10.8L13.5 3" />
+    </svg>
+  )
+}
+
+export function ClipboardIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <rect x="3" y="3" width="10" height="11" rx="1.6" />
+      <path d="M6 3V2h4v1M5.5 6.5h5M5.5 9h5" />
+    </svg>
+  )
+}
+
+export function MoreIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function FilterIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M2.5 3h11l-4.2 5v4.2l-2.6 1.3V8z" />
+    </svg>
+  )
+}
+
+export function ClockIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 4.8V8l2.2 1.4" />
+    </svg>
+  )
+}
+
+export function XIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className} aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  )
+}

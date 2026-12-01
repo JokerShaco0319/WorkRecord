@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { SearchHit, VaultInfo } from '@shared/api'
 import { DEFAULT_UI_LAYOUT, UI_LAYOUT_LIMITS } from '@shared/layout'
+import appIcon from '../../../../resources/icon.png'
 import {
   CalendarIcon,
   ChartIcon,
@@ -125,9 +126,11 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
       <aside className="flex w-16 shrink-0 flex-col border-r border-line lg:w-[var(--sidebar-width)] lg:border-r-0">
         <div className="px-2 pb-4 pt-6 lg:px-5">
           <div className="flex items-center justify-center gap-2 lg:justify-start">
-            <span className="grid h-6 w-6 place-items-center rounded-md bg-ink text-[11px] font-semibold text-paper">
-              W
-            </span>
+            <img
+              src={appIcon}
+              alt="WorkRecord"
+              className="h-6 w-6 rounded-md object-cover ring-1 ring-line/60"
+            />
             <span className="hidden text-[13px] font-semibold tracking-tight lg:inline">
               WorkRecord
             </span>

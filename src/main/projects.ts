@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import type {
   ProjectDetail,
   ProjectFileInfo,
+  ProjectFileRef,
   ProjectFolderInfo,
+  ProjectItemRef,
   ProjectSummary
 } from '@shared/api'
 import type { ProjectStatus } from '@shared/md/project'
@@ -15,6 +17,14 @@ import {
   projectTemplate,
   setStatusInRaw
 } from '@shared/md/project'
+import { metaKey } from '@shared/fileMeta'
+import {
+  moveMetaKey,
+  moveMetaPrefix,
+  readFileMeta,
+  recentKeysForProject,
+  updateFileMeta
+} from './fileMeta'
 
 const PROJECT_FILE = '_project.md'
 const INVALID_SEGMENT = /[\\/:*?"<>|]/
@@ -147,6 +157,7 @@ export async function readProject(vaultPath: string, name: string): Promise<Proj
 
   const files: ProjectFileInfo[] = []
   const folderInfos: ProjectFolderInfo[] = []
+  const fileMeta = await readFileMeta(vaultPath, name)
 
   for (const category of categories) {
     const walked: WalkedFile[] = []
@@ -154,10 +165,24 @@ export async function readProject(vaultPath: string, name: string): Promise<Proj
     await walkCategory(join(dir, category), '', 0, walked, nested)
 
     for (const file of walked) {
-      files.push({ category, path: file.path, name: file.name, size: file.size, modified: file.modified })
+      const entry = fileMeta.files[metaKey(category, file.path)]
+      files.push({
+        category,
+        path: file.path,
+        name: file.name,
+        size: file.size,
+        modified: file.modified,
+        tags: entry?.tags ?? [],
+        color: entry?.color ?? null,
+        favorite: entry?.favorite ?? false
+      })
     }
     for (const folder of nested) {
-      folderInfos.push({ category, path: folder })
+      folderInfos.push({
+        category,
+        path: folder,
+        pinned: Boolean(fileMeta.folders[metaKey(category, folder)]?.pinned)
+      })
     }
   }
 
@@ -171,6 +196,8 @@ export async function readProject(vaultPath: string, name: string): Promise<Proj
     null
   )
 
+  const existingKeys = new Set(files.map((file) => metaKey(file.category, file.path)))
+
   return {
     name: name.trim(),
     description,
@@ -179,7 +206,8 @@ export async function readProject(vaultPath: string, name: string): Promise<Proj
     fileCount: files.length,
     updatedAt,
     files,
-    folders: folderInfos
+    folders: folderInfos,
+    recent: recentKeysForProject(fileMeta, existingKeys)
   }
 }
 
@@ -191,7 +219,7 @@ export async function listProjects(vaultPath: string): Promise<ProjectSummary[]>
     if (!entry.isDirectory()) continue
     const detail = await readProject(vaultPath, entry.name).catch(() => null)
     if (!detail) continue
-    const { files: _files, folders: _folders, ...summary } = detail
+    const { files: _files, folders: _folders, recent: _recent, ...summary } = detail
     projects.push(summary)
   }
 
@@ -223,13 +251,17 @@ export async function addCategory(
   }
 }
 
-async function uniqueTargetPath(dir: string, fileName: string): Promise<string> {
-  const ext = extname(fileName)
-  const base = basename(fileName, ext)
+export async function uniqueTargetPath(
+  dir: string,
+  fileName: string,
+  kind: 'file' | 'folder' = 'file'
+): Promise<string> {
+  const ext = kind === 'file' ? extname(fileName) : ''
+  const base = kind === 'file' ? basename(fileName, ext) : fileName
   let candidate = fileName
   let index = 1
   while (existsSync(join(dir, candidate))) {
-    candidate = `${base} (${index})${ext}`
+    candidate = kind === 'file' ? `${base} (${index})${ext}` : `${base} (${index})`
     index++
   }
   return join(dir, candidate)
@@ -316,6 +348,11 @@ export async function renameFile(
   if (resolve(source) === resolve(target)) return
   if (existsSync(target)) throw new Error('同名文件已存在')
   await rename(source, target)
+
+  const nextRelative = dirPart ? `${dirPart}/${targetName}` : targetName
+  await updateFileMeta(vaultPath, project, (doc) => {
+    moveMetaKey(doc, metaKey(category, relative), metaKey(category, nextRelative))
+  })
 }
 
 export async function renameFolder(
@@ -345,6 +382,99 @@ export async function renameFolder(
   if (resolve(source) === resolve(target)) return
   if (existsSync(target)) throw new Error('同名目录已存在')
   await rename(source, target)
+
+  const nextRelative = parent ? `${parent}/${folderName}` : folderName
+  await updateFileMeta(vaultPath, project, (doc) => {
+    moveMetaPrefix(doc, metaKey(category, relative), metaKey(category, nextRelative))
+  })
+}
+
+export interface ItemMove {
+  source: ProjectItemRef
+  target: ProjectItemRef
+}
+
+function itemKey(item: ProjectItemRef): string {
+  return `${item.kind}:${item.category}/${item.path}`
+}
+
+/** 去掉被其它选中文件夹包含的嵌套项，避免重复移动 */
+export function dedupeItems(items: ProjectItemRef[]): ProjectItemRef[] {
+  const unique = new Map<string, ProjectItemRef>()
+  for (const item of items) unique.set(itemKey(item), item)
+  const list = [...unique.values()]
+
+  return list.filter(
+    (item) =>
+      !list.some(
+        (other) =>
+          other !== item &&
+          other.kind === 'folder' &&
+          other.category === item.category &&
+          (item.path === other.path || item.path.startsWith(`${other.path}/`))
+      )
+  )
+}
+
+export function isFolderWithin(item: ProjectItemRef, category: string, path: string): boolean {
+  if (item.kind !== 'folder' || item.category !== category) return false
+  return path === item.path || path.startsWith(`${item.path}/`)
+}
+
+/** 批量移动文件/文件夹；返回实际移动映射并同步元数据 */
+export async function moveItems(
+  vaultPath: string,
+  project: string,
+  items: ProjectItemRef[],
+  toCategory: string,
+  toPath: string
+): Promise<ItemMove[]> {
+  const normalized = dedupeItems(items)
+  if (normalized.length === 0) return []
+  if (normalized.length > 500) throw new Error('一次最多移动 500 项')
+
+  const targetDir = resolveInsideCategory(vaultPath, project, toCategory, toPath)
+  const targetCategoryDir = categoryDirPath(vaultPath, project, toCategory)
+
+  for (const item of normalized) {
+    if (isFolderWithin(item, toCategory, toPath)) {
+      throw new Error('不能把文件夹移动到自身或子目录')
+    }
+  }
+
+  await mkdir(targetDir, { recursive: true })
+
+  const moves: ItemMove[] = []
+  for (const item of normalized) {
+    const source = resolveInsideCategory(vaultPath, project, item.category, item.path)
+    if (resolve(dirname(source)) === resolve(targetDir)) continue
+
+    const info = await stat(source).catch(() => null)
+    if (!info) continue
+    if (item.kind === 'file' && !info.isFile()) continue
+    if (item.kind === 'folder' && !info.isDirectory()) continue
+
+    const target = await uniqueTargetPath(targetDir, basename(source), item.kind)
+    await rename(source, target)
+    const targetPath = relative(targetCategoryDir, target).split('\\').join('/')
+    moves.push({
+      source: item,
+      target: { kind: item.kind, category: toCategory, path: targetPath }
+    })
+  }
+
+  if (moves.length > 0) {
+    await updateFileMeta(vaultPath, project, (doc) => {
+      for (const move of moves) {
+        const from = metaKey(move.source.category, move.source.path)
+        const to = metaKey(move.target.category, move.target.path)
+        if (move.source.kind === 'file') moveMetaKey(doc, from, to)
+        else moveMetaPrefix(doc, from, to)
+      }
+    })
+  }
+
+  return moves
 }
 
 export async function moveFile(
@@ -354,12 +484,23 @@ export async function moveFile(
   filePath: string,
   toCategory: string
 ): Promise<void> {
-  const source = resolveInsideCategory(vaultPath, project, category, filePath)
-  const targetDir = categoryDirPath(vaultPath, project, toCategory)
-  await mkdir(targetDir, { recursive: true })
+  await moveItems(vaultPath, project, [{ kind: 'file', category, path: filePath }], toCategory, '')
+}
 
-  const target = await uniqueTargetPath(targetDir, basename(source))
-  if (resolve(target) === resolve(source)) return
-  await rename(source, target)
+/** 批量移动文件到指定分类下的目录；保留给旧调用与测试 */
+export async function moveFiles(
+  vaultPath: string,
+  project: string,
+  files: ProjectFileRef[],
+  toCategory: string,
+  toPath: string
+): Promise<void> {
+  await moveItems(
+    vaultPath,
+    project,
+    files.map((file) => ({ kind: 'file' as const, category: file.category, path: file.path })),
+    toCategory,
+    toPath
+  )
 }
 

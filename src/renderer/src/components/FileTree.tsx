@@ -1,5 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
 import type { ProjectFileInfo } from '@shared/api'
+import { hasFileDrag } from '../fileDrag'
 import { ChevronRightIcon, FileIcon, FolderIcon } from './icons'
 
 interface Props {
@@ -8,6 +9,7 @@ interface Props {
   currentPath: string
   onSelectFolder: (path: string) => void
   onOpenFile: (file: ProjectFileInfo) => void
+  onDropFiles?: (event: DragEvent, folderPath: string) => void
 }
 
 interface TreeNode {
@@ -51,9 +53,17 @@ function buildTree(folders: string[], files: ProjectFileInfo[]): TreeNode {
   return root
 }
 
-export default function FileTree({ folders, files, currentPath, onSelectFolder, onOpenFile }: Props) {
+export default function FileTree({
+  folders,
+  files,
+  currentPath,
+  onSelectFolder,
+  onOpenFile,
+  onDropFiles
+}: Props) {
   const tree = useMemo(() => buildTree(folders, files), [folders, files])
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [dropPath, setDropPath] = useState<string | null>(null)
 
   function toggle(path: string): void {
     setCollapsed((current) => {
@@ -75,9 +85,34 @@ export default function FileTree({ folders, files, currentPath, onSelectFolder, 
             <div key={`folder-${folder.path}`}>
               <div
                 className={`group flex items-center gap-1 rounded-md py-1 pr-1 text-[12px] transition-colors ${
-                  isCurrent ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-paper hover:text-ink'
+                  dropPath === folder.path
+                    ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/40'
+                    : isCurrent
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-muted hover:bg-paper hover:text-ink'
                 }`}
                 style={{ paddingLeft: depth * 12 + 4 }}
+                data-folder-path={folder.path}
+                onDragOver={(event) => {
+                  if (!onDropFiles || !hasFileDrag(event.dataTransfer)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  event.dataTransfer.dropEffect = 'move'
+                  setDropPath(folder.path)
+                }}
+                onDragLeave={(event) => {
+                  const next = event.relatedTarget as Node | null
+                  if (!next || !event.currentTarget.contains(next)) {
+                    setDropPath((current) => (current === folder.path ? null : current))
+                  }
+                }}
+                onDrop={(event) => {
+                  if (!onDropFiles) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setDropPath(null)
+                  onDropFiles(event, folder.path)
+                }}
               >
                 <button
                   type="button"

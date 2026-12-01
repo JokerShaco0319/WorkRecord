@@ -53,6 +53,43 @@ describe('createBackup', () => {
     expect(names).not.toContain('附件.txt')
   })
 
+  it('把项目文件元数据一并备份和恢复', async () => {
+    const metaDir = join(vault, 'projects', '项目A', '.workrecord')
+    await mkdir(metaDir, { recursive: true })
+    const meta = {
+      version: 1,
+      files: {
+        '需求/说明.md': { tags: ['重要'], color: 'green', favorite: true }
+      },
+      folders: {},
+      recent: ['需求/说明.md']
+    }
+    await writeFile(join(metaDir, 'file-meta.json'), JSON.stringify(meta), 'utf-8')
+
+    const count = await createBackup(vault, '2026-11-16')
+    const snapshot = join(
+      vault,
+      '.workrecord',
+      'backups',
+      '2026-11-16',
+      'projects',
+      '项目A',
+      '.workrecord',
+      'file-meta.json'
+    )
+    expect(JSON.parse(await readFile(snapshot, 'utf-8')).files['需求/说明.md'].tags).toEqual([
+      '重要'
+    ])
+    expect(count).toBe(5)
+
+    await writeFile(join(metaDir, 'file-meta.json'), JSON.stringify({ ...meta, files: {} }), 'utf-8')
+    await restoreBackup(vault, '2026-11-16')
+
+    expect(
+      JSON.parse(await readFile(join(metaDir, 'file-meta.json'), 'utf-8')).files['需求/说明.md']
+    ).toBeTruthy()
+  })
+
   it('重复备份会覆盖当天快照', async () => {
     await createBackup(vault, '2026-11-16')
     await writeFile(join(vault, 'todo.md'), '# 待办清单（已修改）', 'utf-8')

@@ -6,14 +6,18 @@ import type {
   Asset,
   BackupInfo,
   CompletedTodo,
+  FileMetaPatch,
   MonthFile,
   ProjectDetail,
+  ProjectFileRef,
+  ProjectItemRef,
   SecurityStatus,
   StatsReport,
   VaultInfo,
   WeeklyPreview
 } from '@shared/api'
 import { formatDateKey, formatTimeHm, monthKeyForDate } from '@shared/date'
+import { metaKey } from '@shared/fileMeta'
 import { sanitizeUiLayout, type UiLayout } from '@shared/layout'
 import type { ProjectStatus } from '@shared/md/project'
 import type { DayDoc, EntryInput, EntryTarget } from '@shared/md/month'
@@ -50,9 +54,10 @@ import {
   addCategory,
   createFolder,
   createProject,
+  dedupeItems,
   importFiles,
   listProjects,
-  moveFile,
+  moveItems,
   projectDirPath,
   readProject,
   renameFile,
@@ -69,6 +74,13 @@ import {
 } from './archive'
 import { listAssets, removeAsset, saveAsset } from './assets'
 import { closeCapture, resizeCapture } from './capture'
+import {
+  applyMetaPatch,
+  markRecent,
+  removeMetaPrefix,
+  togglePinnedFolder,
+  updateFileMeta
+} from './fileMeta'
 import { fileIndex } from './fileIndex'
 import { listTags, searchVault } from './search'
 import {
@@ -79,6 +91,7 @@ import {
   unlockSession
 } from './security'
 import { computeStats, monthsBetween } from './stats'
+import { transferItems } from './transfer'
 import { appendCompleted, listArchive, removeArchived } from './todoArchive'
 import {
   bootstrapUpdate,
@@ -458,10 +471,17 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle(
     'files:open',
-    async (_event, project: string, category: string, path: string): Promise<void> => {
+    async (
+      _event,
+      project: string,
+      category: string,
+      path: string
+    ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       const error = await shell.openPath(resolveInsideCategory(vaultPath, project, category, path))
       if (error) throw new Error(error)
+      await updateFileMeta(vaultPath, project, (doc) => markRecent(doc, category, path))
+      return readProject(vaultPath, project)
     }
   )
 
@@ -470,20 +490,6 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     async (_event, project: string, category: string, path: string): Promise<void> => {
       const vaultPath = await requireVault()
       shell.showItemInFolder(resolveInsideCategory(vaultPath, project, category, path))
-    }
-  )
-
-  ipcMain.handle(
-    'files:trash',
-    async (
-      _event,
-      project: string,
-      category: string,
-      path: string
-    ): Promise<ProjectDetail> => {
-      const vaultPath = await requireVault()
-      await shell.trashItem(resolveInsideCategory(vaultPath, project, category, path))
-      return readProject(vaultPath, project)
     }
   )
 
@@ -530,16 +536,113 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   )
 
   ipcMain.handle(
-    'files:move',
+    'files:move-many',
     async (
       _event,
       project: string,
-      category: string,
-      path: string,
-      toCategory: string
+      items: ProjectItemRef[],
+      toCategory: string,
+      toPath: string
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
-      await moveFile(vaultPath, project, category, path, toCategory)
+      await moveItems(vaultPath, project, Array.isArray(items) ? items : [], toCategory, toPath)
+      return readProject(vaultPath, project)
+    }
+  )
+
+  ipcMain.handle(
+    'files:archive-many',
+    async (_event, project: string, items: ProjectItemRef[]): Promise<ProjectDetail> => {
+      const vaultPath = await requireVault()
+      const list = dedupeItems(Array.isArray(items) ? items : [])
+      for (const item of list) {
+        await archiveNode(vaultPath, project, item.category, item.path, item.kind)
+      }
+      return readProject(vaultPath, project)
+    }
+  )
+
+  ipcMain.handle(
+    'files:trash-many',
+    async (_event, project: string, items: ProjectItemRef[]): Promise<ProjectDetail> => {
+      const vaultPath = await requireVault()
+      const list = dedupeItems(Array.isArray(items) ? items : [])
+      const trashed: ProjectItemRef[] = []
+
+      try {
+        for (const item of list) {
+          await shell.trashItem(
+            resolveInsideCategory(vaultPath, project, item.category, item.path)
+          )
+          trashed.push(item)
+        }
+      } finally {
+        if (trashed.length > 0) {
+          await updateFileMeta(vaultPath, project, (doc) => {
+            for (const item of trashed) {
+              removeMetaPrefix(doc, metaKey(item.category, item.path))
+            }
+          })
+        }
+      }
+
+      return readProject(vaultPath, project)
+    }
+  )
+
+  ipcMain.handle(
+    'files:transfer',
+    async (
+      _event,
+      sourceProject: string,
+      items: ProjectItemRef[],
+      targetProject: string,
+      targetCategory: string,
+      targetPath: string,
+      mode: 'copy' | 'cut'
+    ): Promise<ProjectDetail> => {
+      if (mode !== 'copy' && mode !== 'cut') throw new Error(`非法的传输方式：${mode}`)
+      const vaultPath = await requireVault()
+      await transferItems(
+        vaultPath,
+        sourceProject,
+        Array.isArray(items) ? items : [],
+        targetProject,
+        targetCategory,
+        targetPath,
+        mode
+      )
+      return readProject(vaultPath, targetProject)
+    }
+  )
+
+  ipcMain.handle(
+    'files:update-meta',
+    async (
+      _event,
+      project: string,
+      refs: ProjectFileRef[],
+      patch: FileMetaPatch
+    ): Promise<ProjectDetail> => {
+      const vaultPath = await requireVault()
+      await updateFileMeta(vaultPath, project, (doc) => {
+        applyMetaPatch(doc, Array.isArray(refs) ? refs : [], patch ?? {})
+      })
+      return readProject(vaultPath, project)
+    }
+  )
+
+  ipcMain.handle(
+    'files:toggle-pinned',
+    async (
+      _event,
+      project: string,
+      folder: ProjectFileRef
+    ): Promise<ProjectDetail> => {
+      const vaultPath = await requireVault()
+      await updateFileMeta(vaultPath, project, (doc) => {
+        togglePinnedFolder(doc, folder.category, folder.path)
+      })
       return readProject(vaultPath, project)
     }
   )
@@ -555,34 +658,6 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       await createFolder(vaultPath, project, category, dir, name)
-      return readProject(vaultPath, project)
-    }
-  )
-
-  ipcMain.handle(
-    'files:archive',
-    async (
-      _event,
-      project: string,
-      category: string,
-      path: string
-    ): Promise<ProjectDetail> => {
-      const vaultPath = await requireVault()
-      await archiveNode(vaultPath, project, category, path, 'file')
-      return readProject(vaultPath, project)
-    }
-  )
-
-  ipcMain.handle(
-    'files:archive-folder',
-    async (
-      _event,
-      project: string,
-      category: string,
-      path: string
-    ): Promise<ProjectDetail> => {
-      const vaultPath = await requireVault()
-      await archiveNode(vaultPath, project, category, path, 'folder')
       return readProject(vaultPath, project)
     }
   )

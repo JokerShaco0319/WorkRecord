@@ -1,21 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
   ArchiveEntry,
   ProjectDetail as ProjectDetailData,
-  ProjectFileInfo
+  ProjectFileInfo,
+  ProjectFolderInfo,
+  ProjectItemRef
 } from '@shared/api'
 import type { ProjectStatus } from '@shared/md/project'
+import { colorHex, metaKey, type FileColor } from '@shared/fileMeta'
+import { FILE_DRAG_TYPE, hasFileDrag, readFileDrag } from '../fileDrag'
+import useItemSelection, { itemKey } from '../hooks/useItemSelection'
 import AssetsPanel from './AssetsPanel'
+import { useFileClipboard } from './FileClipboardProvider'
+import FileActionBar from './FileActionBar'
+import FileFilterBar from './FileFilterBar'
+import FileMetaDialog from './FileMetaDialog'
 import FileTree from './FileTree'
 import {
   ArchiveIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
   FileIcon,
   FolderIcon,
+  MoreIcon,
   PencilIcon,
+  PinFilledIcon,
+  PinIcon,
+  StarFilledIcon,
+  StarIcon,
+  TagIcon,
   TrashIcon
 } from './icons'
+import PopupMenu, { type PopupMenuItem } from './PopupMenu'
+import QuickAccess from './QuickAccess'
 
 interface Props {
   name: string
@@ -52,10 +68,8 @@ export default function ProjectDetail({ name, onBack }: Props) {
   const [adding, setAdding] = useState(false)
   const [newCategory, setNewCategory] = useState('')
   const [dragOver, setDragOver] = useState(false)
-  const [confirming, setConfirming] = useState<string | null>(null)
   const [renamingFile, setRenamingFile] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
-  const [movingFile, setMovingFile] = useState<string | null>(null)
   const [path, setPath] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -63,7 +77,13 @@ export default function ProjectDetail({ name, onBack }: Props) {
   const [folderRenameValue, setFolderRenameValue] = useState('')
   const [archived, setArchived] = useState<ArchiveEntry[]>([])
   const [archivedLoading, setArchivedLoading] = useState(false)
-  const confirmTimer = useRef<number | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [filterText, setFilterText] = useState('')
+  const [filterColor, setFilterColor] = useState<FileColor | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; items: PopupMenuItem[] } | null>(null)
+  const [metaTarget, setMetaTarget] = useState<ProjectFileInfo[] | null>(null)
+  const clipboard = useFileClipboard()
 
   const load = useCallback(async () => {
     try {
@@ -96,12 +116,6 @@ export default function ProjectDetail({ name, onBack }: Props) {
     if (mode === 'archived') void loadArchived()
   }, [mode, loadArchived])
 
-  useEffect(() => {
-    return () => {
-      if (confirmTimer.current) window.clearTimeout(confirmTimer.current)
-    }
-  }, [])
-
   async function run(action: Promise<ProjectDetailData | null>): Promise<void> {
     try {
       const next = await action
@@ -124,7 +138,6 @@ export default function ProjectDetail({ name, onBack }: Props) {
   function startRename(file: ProjectFileInfo): void {
     setRenamingFile(file.path)
     setRenameValue(file.name)
-    setMovingFile(null)
   }
 
   async function submitRename(file: ProjectFileInfo): Promise<void> {
@@ -134,38 +147,6 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
     try {
       setDetail(await window.api.files.rename(name, file.category, file.path, target))
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  async function moveTo(file: ProjectFileInfo, toCategory: string): Promise<void> {
-    setMovingFile(null)
-    if (toCategory === file.category) return
-
-    try {
-      setDetail(await window.api.files.move(name, file.category, file.path, toCategory))
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  async function archiveItem(file: ProjectFileInfo): Promise<void> {
-    try {
-      setDetail(await window.api.files.archive(name, file.category, file.path))
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }
-
-  async function archiveFolderItem(folder: string): Promise<void> {
-    if (!category) return
-    try {
-      setDetail(await window.api.files.archiveFolder(name, category, folder))
-      if (path === folder || path.startsWith(`${folder}/`)) setPath('')
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -252,6 +233,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
     event.preventDefault()
     setDragOver(false)
     if (mode !== 'files' || !category) return
+    if (hasFileDrag(event.dataTransfer)) return
 
     const sourcePaths: string[] = []
     for (const file of Array.from(event.dataTransfer.files)) {
@@ -267,26 +249,433 @@ export default function ProjectDetail({ name, onBack }: Props) {
     await run(window.api.files.importPaths(name, category, path, sourcePaths))
   }
 
-  function armConfirm(key: string): void {
-    setConfirming(key)
-    if (confirmTimer.current) window.clearTimeout(confirmTimer.current)
-    confirmTimer.current = window.setTimeout(() => setConfirming(null), 3000)
-  }
-
   const categories = detail?.categories ?? []
   const categoryFiles = detail?.files.filter((file) => file.category === category) ?? []
   const categoryFolders =
     detail?.folders.filter((folder) => folder.category === category).map((folder) => folder.path) ??
     []
 
+  const filterNeedle = filterText.trim().replace(/^#/, '').toLowerCase()
   const visibleFolders = categoryFolders.filter((folder) => parentOf(folder) === path)
-  const visibleFiles = categoryFiles.filter((file) => parentOf(file.path) === path)
+  const visibleFiles = categoryFiles
+    .filter((file) => parentOf(file.path) === path)
+    .filter((file) => {
+      if (filterColor && file.color !== filterColor) return false
+      if (!filterNeedle) return true
+      return (
+        file.name.toLowerCase().includes(filterNeedle) ||
+        file.tags.some((tag) => tag.toLowerCase().includes(filterNeedle))
+      )
+    })
   const breadcrumbs = path
     ? path.split('/').map((label, index, all) => ({
         name: label,
         path: all.slice(0, index + 1).join('/')
       }))
     : []
+
+  const visibleItems: ProjectItemRef[] = category
+    ? [
+        ...visibleFolders.map((folder) => ({
+          kind: 'folder' as const,
+          category,
+          path: folder
+        })),
+        ...visibleFiles.map((file) => ({
+          kind: 'file' as const,
+          category: file.category,
+          path: file.path
+        }))
+      ]
+    : []
+
+  const selection = useItemSelection(visibleItems)
+  const {
+    selectedItems,
+    isSelected,
+    handleClick,
+    selectOnly,
+    selectAll,
+    clear: clearSelection
+  } = selection
+  const allVisibleSelected =
+    visibleItems.length > 0 && selectedItems.length === visibleItems.length
+
+  const fileByKey = new Map(
+    (detail?.files ?? []).map((file) => [
+      itemKey({ kind: 'file', category: file.category, path: file.path }),
+      file
+    ])
+  )
+  const folderByKey = new Map(
+    (detail?.folders ?? []).map((folder) => [
+      itemKey({ kind: 'folder', category: folder.category, path: folder.path }),
+      folder
+    ])
+  )
+  const selectedFiles = selectedItems
+    .filter((item) => item.kind === 'file')
+    .map((item) => fileByKey.get(itemKey(item)))
+    .filter((file): file is ProjectFileInfo => Boolean(file))
+
+  useEffect(() => {
+    clearSelection()
+    setDropTarget(null)
+  }, [category, path, mode, clearSelection])
+
+  useEffect(() => {
+    setFilterText('')
+    setFilterColor(null)
+  }, [category])
+
+  useEffect(() => {
+    clearSelection()
+  }, [filterText, filterColor, clearSelection])
+
+  async function openFile(file: ProjectFileInfo): Promise<void> {
+    try {
+      setDetail(await window.api.files.open(name, file.category, file.path))
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  function openQuickFile(file: ProjectFileInfo): void {
+    setCategory(file.category)
+    setPath(parentOf(file.path))
+    void openFile(file)
+  }
+
+  function openQuickFolder(folder: ProjectFolderInfo): void {
+    setCategory(folder.category)
+    setPath(folder.path)
+  }
+
+  async function runItems(
+    action: (items: ProjectItemRef[]) => Promise<ProjectDetailData>,
+    items: ProjectItemRef[] = selectedItems
+  ): Promise<void> {
+    if (items.length === 0) return
+    setBusy(true)
+    try {
+      setDetail(await action(items))
+      clearSelection()
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function handleArchive(): void {
+    void runItems((items) => window.api.files.archiveMany(name, items))
+  }
+
+  function handleDelete(): void {
+    void runItems((items) => window.api.files.trashMany(name, items))
+  }
+
+  function handleMoveToCategory(toCategory: string): void {
+    void runItems((items) => window.api.files.moveMany(name, items, toCategory, ''))
+  }
+
+  function handleRenameSelected(): void {
+    if (selectedItems.length !== 1) return
+    const item = selectedItems[0]
+    if (item.kind === 'file') {
+      const file = fileByKey.get(itemKey(item))
+      if (file) startRename(file)
+    } else {
+      startFolderRename(item.path)
+    }
+  }
+
+  async function handlePaste(): Promise<void> {
+    const state = clipboard.state
+    if (!state || !category) return
+
+    setBusy(true)
+    try {
+      setDetail(
+        await window.api.files.transfer(
+          state.sourceProject,
+          state.items,
+          name,
+          category,
+          path,
+          state.mode
+        )
+      )
+      clearSelection()
+      if (state.mode === 'cut') clipboard.clear()
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function applyMeta(patch: {
+    addTags?: string[]
+    removeTags?: string[]
+    color?: FileColor | null
+  }): Promise<void> {
+    if (!metaTarget) return
+    setBusy(true)
+    try {
+      setDetail(
+        await window.api.files.updateMeta(
+          name,
+          metaTarget.map((file) => ({ category: file.category, path: file.path })),
+          patch
+        )
+      )
+      setMetaTarget(null)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleFavorite(file: ProjectFileInfo): Promise<void> {
+    try {
+      setDetail(
+        await window.api.files.updateMeta(
+          name,
+          [{ category: file.category, path: file.path }],
+          { favorite: !file.favorite }
+        )
+      )
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  async function togglePin(folder: ProjectFolderInfo): Promise<void> {
+    try {
+      setDetail(
+        await window.api.files.togglePinned(name, {
+          category: folder.category,
+          path: folder.path
+        })
+      )
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  function openRowMenu(
+    event: React.MouseEvent<HTMLButtonElement>,
+    item: ProjectItemRef
+  ): void {
+    event.stopPropagation()
+    const file = item.kind === 'file' ? fileByKey.get(itemKey(item)) : undefined
+    const folder = item.kind === 'folder' ? folderByKey.get(itemKey(item)) : undefined
+    const items: PopupMenuItem[] = []
+
+    items.push({
+      label: '打开',
+      icon: <FileIcon className="h-3.5 w-3.5" />,
+      onSelect: () => {
+        if (file) void openFile(file)
+        else setPath(item.path)
+      }
+    })
+    items.push({
+      label: '在文件夹中显示',
+      icon: <FolderIcon className="h-3.5 w-3.5" />,
+      onSelect: () => void window.api.files.reveal(name, item.category, item.path)
+    })
+    items.push({
+      label: '重命名',
+      icon: <PencilIcon className="h-3.5 w-3.5" />,
+      onSelect: () => {
+        if (file) startRename(file)
+        else startFolderRename(item.path)
+      }
+    })
+    if (file) {
+      items.push({
+        label: '标签/颜色…',
+        icon: <TagIcon className="h-3.5 w-3.5" />,
+        onSelect: () => setMetaTarget([file])
+      })
+    }
+    items.push({
+      label: folder ? '归档目录' : '归档',
+      icon: <ArchiveIcon className="h-3.5 w-3.5" />,
+      onSelect: () => void runItems((list) => window.api.files.archiveMany(name, list), [item])
+    })
+    items.push({
+      label: '删除',
+      icon: <TrashIcon className="h-3.5 w-3.5" />,
+      danger: true,
+      onSelect: () => void runItems((list) => window.api.files.trashMany(name, list), [item])
+    })
+
+    setMenu({ anchor: event.currentTarget, items })
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent): void {
+      if (mode !== 'files') return
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.isContentEditable)
+      ) {
+        return
+      }
+
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && event.key.toLowerCase() === 'a') {
+        if (visibleItems.length === 0) return
+        event.preventDefault()
+        selectAll()
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'c') {
+        if (selectedItems.length === 0) return
+        event.preventDefault()
+        clipboard.copy(name, selectedItems)
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'x') {
+        if (selectedItems.length === 0) return
+        event.preventDefault()
+        clipboard.cut(name, selectedItems)
+        return
+      }
+      if (mod && event.key.toLowerCase() === 'v') {
+        if (!clipboard.state) return
+        event.preventDefault()
+        void handlePaste()
+        return
+      }
+      if (event.key === 'Escape') {
+        clearSelection()
+        setMenu(null)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    mode,
+    visibleItems.length,
+    selectedItems,
+    clipboard.state,
+    clipboard.copy,
+    clipboard.cut,
+    name,
+    selectAll,
+    clearSelection,
+    category,
+    path
+  ])
+
+  function handleDragStart(event: React.DragEvent, item: ProjectItemRef): void {
+    const items = isSelected(item) ? selectedItems : [item]
+    if (items.length === 0) return
+    if (!isSelected(item)) {
+      // 拖动未选中的行时只拖动这一项
+      selectOnly(item)
+    }
+
+    setDragOver(false)
+    setDropTarget(null)
+
+    const payload = items.map((current) => ({
+      kind: current.kind,
+      category: current.category,
+      path: current.path
+    }))
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(FILE_DRAG_TYPE, JSON.stringify(payload))
+    event.dataTransfer.setData(
+      'text/plain',
+      items.map((current) => current.path).join('\n')
+    )
+
+    const ghost = document.createElement('div')
+    ghost.textContent = items.length > 1 ? `移动 ${items.length} 项` : item.path.split('/').pop() ?? item.path
+    ghost.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;padding:6px 10px;border-radius:8px;background:#2f6b5f;color:#fff;font-size:12px;font-family:var(--font-sans);'
+    document.body.appendChild(ghost)
+    try {
+      event.dataTransfer.setDragImage(ghost, 12, 12)
+    } catch {
+      // 合成事件或部分平台不支持自定义拖拽图时忽略
+    }
+    window.setTimeout(() => ghost.remove(), 0)
+  }
+
+  function handleDragEnd(): void {
+    setDropTarget(null)
+    setDragOver(false)
+  }
+
+  function canDropItems(items: ProjectItemRef[], toCategory: string, toPath: string): boolean {
+    return !items.some(
+      (item) =>
+        item.kind === 'folder' &&
+        item.category === toCategory &&
+        (toPath === item.path || toPath.startsWith(`${item.path}/`))
+    )
+  }
+
+  function beginItemDrop(
+    event: React.DragEvent,
+    key: string,
+    toCategory: string,
+    toPath: string
+  ): void {
+    if (!hasFileDrag(event.dataTransfer)) return
+    const items = readFileDrag(event.dataTransfer)
+    if (!canDropItems(items, toCategory, toPath)) {
+      event.dataTransfer.dropEffect = 'none'
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    setDropTarget(key)
+  }
+
+  function endItemDrop(event: React.DragEvent, key: string): void {
+    const next = event.relatedTarget as Node | null
+    if (!next || !event.currentTarget.contains(next)) {
+      setDropTarget((current) => (current === key ? null : current))
+    }
+  }
+
+  async function moveDraggedItems(
+    event: React.DragEvent,
+    toCategory: string,
+    toPath: string
+  ): Promise<void> {
+    event.preventDefault()
+    event.stopPropagation()
+    setDropTarget(null)
+    setDragOver(false)
+
+    const items = readFileDrag(event.dataTransfer)
+    if (items.length === 0) return
+
+    await runItems(
+      (list) => window.api.files.moveMany(name, list, toCategory, toPath),
+      items
+    )
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -379,10 +768,15 @@ export default function ProjectDetail({ name, onBack }: Props) {
                     setCategory(item)
                     setPath('')
                   }}
+                  onDragOver={(event) => beginItemDrop(event, `category:${item}`, item, '')}
+                  onDragLeave={(event) => endItemDrop(event, `category:${item}`)}
+                  onDrop={(event) => void moveDraggedItems(event, item, '')}
                   className={`rounded-md px-2.5 py-1 text-[12px] transition-colors ${
-                    category === item
-                      ? 'bg-accent-soft font-medium text-accent'
-                      : 'text-muted hover:bg-surface hover:text-ink'
+                    dropTarget === `category:${item}`
+                      ? 'bg-accent-soft font-medium text-accent ring-1 ring-inset ring-accent/40'
+                      : category === item
+                        ? 'bg-accent-soft font-medium text-accent'
+                        : 'text-muted hover:bg-surface hover:text-ink'
                   }`}
                 >
                   {item}
@@ -438,6 +832,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
       <div
         onDragOver={(event) => {
+          if (hasFileDrag(event.dataTransfer)) return
           event.preventDefault()
           setDragOver(true)
         }}
@@ -581,9 +976,21 @@ export default function ProjectDetail({ name, onBack }: Props) {
                   <div className="flex min-w-0 flex-wrap items-center gap-1 text-[12px]">
                     <button
                       type="button"
+                      data-crumb="root"
                       onClick={() => setPath('')}
+                      onDragOver={(event) => {
+                        if (category) beginItemDrop(event, 'crumb:root', category, '')
+                      }}
+                      onDragLeave={(event) => endItemDrop(event, 'crumb:root')}
+                      onDrop={(event) => {
+                        if (category) void moveDraggedItems(event, category, '')
+                      }}
                       className={`rounded px-1 py-0.5 transition-colors ${
-                        path ? 'text-muted hover:text-ink' : 'font-medium text-ink'
+                        dropTarget === 'crumb:root'
+                          ? 'bg-accent-soft font-medium text-accent ring-1 ring-inset ring-accent/40'
+                          : path
+                            ? 'text-muted hover:text-ink'
+                            : 'font-medium text-ink'
                       }`}
                     >
                       {category ?? '分类'}
@@ -593,11 +1000,23 @@ export default function ProjectDetail({ name, onBack }: Props) {
                         <span className="text-muted/40">/</span>
                         <button
                           type="button"
+                          data-crumb={crumb.path}
                           onClick={() => setPath(crumb.path)}
+                          onDragOver={(event) => {
+                            if (category) {
+                              beginItemDrop(event, `crumb:${crumb.path}`, category, crumb.path)
+                            }
+                          }}
+                          onDragLeave={(event) => endItemDrop(event, `crumb:${crumb.path}`)}
+                          onDrop={(event) => {
+                            if (category) void moveDraggedItems(event, category, crumb.path)
+                          }}
                           className={`rounded px-1 py-0.5 transition-colors ${
-                            crumb.path === path
-                              ? 'font-medium text-ink'
-                              : 'text-muted hover:text-ink'
+                            dropTarget === `crumb:${crumb.path}`
+                              ? 'bg-accent-soft font-medium text-accent ring-1 ring-inset ring-accent/40'
+                              : crumb.path === path
+                                ? 'font-medium text-ink'
+                                : 'text-muted hover:text-ink'
                           }`}
                         >
                           {crumb.name}
@@ -641,6 +1060,42 @@ export default function ProjectDetail({ name, onBack }: Props) {
                   )}
                 </div>
 
+                <QuickAccess
+                  files={detail?.files ?? []}
+                  folders={detail?.folders ?? []}
+                  recent={detail?.recent ?? []}
+                  onOpenFile={openQuickFile}
+                  onOpenFolder={openQuickFolder}
+                />
+
+                {(visibleFiles.length > 0 || filterText || filterColor) && (
+                  <FileFilterBar
+                    text={filterText}
+                    color={filterColor}
+                    onTextChange={setFilterText}
+                    onColorChange={setFilterColor}
+                  />
+                )}
+
+                <FileActionBar
+                  selected={selectedItems}
+                  clipboard={clipboard.state}
+                  categories={categories}
+                  busy={busy}
+                  allSelected={allVisibleSelected}
+                  onCopy={() => clipboard.copy(name, selectedItems)}
+                  onCut={() => clipboard.cut(name, selectedItems)}
+                  onArchive={handleArchive}
+                  onDelete={handleDelete}
+                  onMoveToCategory={handleMoveToCategory}
+                  onRename={handleRenameSelected}
+                  onEditMeta={() => setMetaTarget(selectedFiles)}
+                  onPaste={() => void handlePaste()}
+                  onSelectAll={selectAll}
+                  onClearClipboard={clipboard.clear}
+                  onClearSelection={clearSelection}
+                />
+
                 {visibleFolders.length === 0 && visibleFiles.length === 0 ? (
                   <div className="mt-16 text-center">
                     <p className="text-sm text-muted">这个目录还是空的</p>
@@ -654,13 +1109,49 @@ export default function ProjectDetail({ name, onBack }: Props) {
                       const count = categoryFiles.filter((file) =>
                         file.path.startsWith(`${folder}/`)
                       ).length
+                      const folderItem: ProjectItemRef = {
+                        kind: 'folder',
+                        category: category ?? '',
+                        path: folder
+                      }
+                      const folderInfo = folderByKey.get(itemKey(folderItem))
 
                       return (
                         <li
                           key={`folder-${folder}`}
-                          className="group flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface"
+                          data-folder-path={folder}
+                          data-selected={isSelected(folderItem) || undefined}
+                          draggable={renamingFolder !== folder}
+                          onClick={(event) => {
+                            if (renamingFolder !== folder) handleClick(event, folderItem)
+                          }}
+                          onDoubleClick={() => {
+                            if (renamingFolder !== folder) setPath(folder)
+                          }}
+                          onDragStart={(event) => handleDragStart(event, folderItem)}
+                          onDragEnd={handleDragEnd}
+                          onDragOver={(event) => {
+                            if (category) {
+                              beginItemDrop(event, `folder:${folder}`, category, folder)
+                            }
+                          }}
+                          onDragLeave={(event) => endItemDrop(event, `folder:${folder}`)}
+                          onDrop={(event) => {
+                            if (category) void moveDraggedItems(event, category, folder)
+                          }}
+                          className={`group flex select-none items-center gap-3 rounded-lg px-3 py-2 transition-colors ${
+                            dropTarget === `folder:${folder}`
+                              ? 'bg-accent-soft ring-1 ring-inset ring-accent/40'
+                              : isSelected(folderItem)
+                                ? 'bg-accent-soft/70 ring-1 ring-inset ring-accent/20'
+                                : 'hover:bg-surface'
+                          }`}
                         >
-                          <FolderIcon className="h-4 w-4 shrink-0 text-muted/70" />
+                          <FolderIcon
+                            className={`h-4 w-4 shrink-0 ${
+                              isSelected(folderItem) ? 'text-accent' : 'text-muted/70'
+                            }`}
+                          />
 
                           {renamingFolder === folder ? (
                             <input
@@ -684,7 +1175,10 @@ export default function ProjectDetail({ name, onBack }: Props) {
                             <button
                               type="button"
                               data-action="folder-open"
-                              onClick={() => setPath(folder)}
+                              onClick={(event) => {
+                                if (event.shiftKey || event.ctrlKey || event.metaKey) return
+                                setPath(folder)
+                              }}
                               className="min-w-0 flex-1 truncate text-left text-[13px]"
                             >
                               {baseName(folder)}
@@ -695,25 +1189,39 @@ export default function ProjectDetail({ name, onBack }: Props) {
                             {count} 个文件
                           </span>
 
-                          {renamingFolder !== folder && (
-                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                          {renamingFolder !== folder && folderInfo && (
+                            <div
+                              className="flex shrink-0 items-center gap-0.5"
+                              onDoubleClick={(event) => event.stopPropagation()}
+                            >
                               <button
                                 type="button"
-                                title="归档目录"
-                                data-action="folder-archive"
-                                onClick={() => void archiveFolderItem(folder)}
-                                className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
+                                data-action="folder-pin"
+                                title={folderInfo.pinned ? '取消固定' : '固定文件夹'}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  void togglePin(folderInfo)
+                                }}
+                                className={`grid h-6 w-6 place-items-center rounded transition-colors hover:bg-paper hover:text-ink ${
+                                  folderInfo.pinned
+                                    ? 'text-accent opacity-100'
+                                    : 'text-muted/70 opacity-0 group-hover:opacity-100'
+                                }`}
                               >
-                                <ArchiveIcon className="h-3.5 w-3.5" />
+                                {folderInfo.pinned ? (
+                                  <PinFilledIcon className="h-3.5 w-3.5" />
+                                ) : (
+                                  <PinIcon className="h-3.5 w-3.5" />
+                                )}
                               </button>
                               <button
                                 type="button"
-                                title="重命名目录"
-                                data-action="folder-rename"
-                                onClick={() => startFolderRename(folder)}
-                                className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
+                                data-action="folder-menu"
+                                title="更多"
+                                onClick={(event) => openRowMenu(event, folderItem)}
+                                className="grid h-6 w-6 place-items-center rounded text-muted/70 opacity-0 transition-colors group-hover:opacity-100 hover:bg-paper hover:text-ink focus:opacity-100"
                               >
-                                <PencilIcon className="h-3.5 w-3.5" />
+                                <MoreIcon className="h-3.5 w-3.5" />
                               </button>
                             </div>
                           )}
@@ -723,20 +1231,45 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
                     {visibleFiles.map((file) => {
                       const isRenaming = renamingFile === file.path
-                      const isMoving = movingFile === file.path
+                      const fileItem: ProjectItemRef = {
+                        kind: 'file',
+                        category: file.category,
+                        path: file.path
+                      }
+                      const selectedItem = isSelected(fileItem)
 
                       return (
                         <li
                           key={`file-${file.path}`}
-                          onDoubleClick={() => {
-                            if (!isRenaming) {
-                              void window.api.files.open(name, file.category, file.path)
-                            }
+                          data-file-path={file.path}
+                          data-selected={selectedItem || undefined}
+                          draggable={!isRenaming}
+                          onClick={(event) => {
+                            if (!isRenaming) handleClick(event, fileItem)
                           }}
-                          className="group flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface"
+                          onDoubleClick={() => {
+                            if (!isRenaming) void openFile(file)
+                          }}
+                          onDragStart={(event) => handleDragStart(event, fileItem)}
+                          onDragEnd={handleDragEnd}
+                          className={`group flex select-none items-center gap-3 rounded-lg px-3 py-2 transition-colors ${
+                            selectedItem
+                              ? 'bg-accent-soft/70 ring-1 ring-inset ring-accent/20'
+                              : 'hover:bg-surface'
+                          }`}
                           title="双击用系统默认程序打开"
                         >
-                          <FileIcon className="h-4 w-4 shrink-0 text-muted/70" />
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: colorHex(file.color) ?? 'transparent'
+                            }}
+                          />
+                          <FileIcon
+                            className={`h-4 w-4 shrink-0 ${
+                              selectedItem ? 'text-accent' : 'text-muted/70'
+                            }`}
+                          />
 
                           {isRenaming ? (
                             <input
@@ -757,9 +1290,29 @@ export default function ProjectDetail({ name, onBack }: Props) {
                               className="min-w-0 flex-1 rounded border border-accent/50 bg-paper px-2 py-0.5 text-[13px] outline-none"
                             />
                           ) : (
-                            <span className="min-w-0 flex-1 truncate text-[13px]">
-                              {file.name}
-                            </span>
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <span className="min-w-0 truncate text-[13px]">{file.name}</span>
+                              {file.tags.slice(0, 2).map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  title={`筛选标签 #${tag}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    setFilterText(tag)
+                                  }}
+                                  onDoubleClick={(event) => event.stopPropagation()}
+                                  className="shrink-0 rounded bg-paper px-1 py-px text-[10px] text-muted transition-colors hover:text-ink"
+                                >
+                                  #{tag}
+                                </button>
+                              ))}
+                              {file.tags.length > 2 && (
+                                <span className="shrink-0 text-[10px] text-muted/60">
+                                  +{file.tags.length - 2}
+                                </span>
+                              )}
+                            </div>
                           )}
 
                           <span className="hidden w-16 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted/70 lg:block">
@@ -770,96 +1323,38 @@ export default function ProjectDetail({ name, onBack }: Props) {
                           </span>
 
                           <div
-                            className={`relative flex shrink-0 items-center gap-0.5 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${
-                              isMoving ? 'opacity-100' : 'opacity-0'
-                            }`}
+                            className="flex shrink-0 items-center gap-0.5"
+                            onDoubleClick={(event) => event.stopPropagation()}
                           >
                             <button
                               type="button"
-                              title="在文件夹中显示"
-                              onClick={() =>
-                                void window.api.files.reveal(name, file.category, file.path)
-                              }
-                              className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
+                              data-action="file-favorite"
+                              title={file.favorite ? '取消收藏' : '收藏'}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                void toggleFavorite(file)
+                              }}
+                              className={`grid h-6 w-6 place-items-center rounded transition-colors hover:bg-paper ${
+                                file.favorite
+                                  ? 'text-accent opacity-100'
+                                  : 'text-muted/70 opacity-0 group-hover:opacity-100'
+                              }`}
                             >
-                              <FolderIcon className="h-3.5 w-3.5" />
+                              {file.favorite ? (
+                                <StarFilledIcon className="h-3.5 w-3.5" />
+                              ) : (
+                                <StarIcon className="h-3.5 w-3.5" />
+                              )}
                             </button>
                             <button
                               type="button"
-                              title="归档"
-                              data-action="file-archive"
-                              onClick={() => void archiveItem(file)}
-                              className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
+                              data-action="file-menu"
+                              title="更多"
+                              onClick={(event) => openRowMenu(event, fileItem)}
+                              className="grid h-6 w-6 place-items-center rounded text-muted/70 opacity-0 transition-colors group-hover:opacity-100 hover:bg-paper hover:text-ink focus:opacity-100"
                             >
-                              <ArchiveIcon className="h-3.5 w-3.5" />
+                              <MoreIcon className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              title="重命名"
-                              data-action="file-rename"
-                              onClick={() => startRename(file)}
-                              className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
-                            >
-                              <PencilIcon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              title="移动到其它分类"
-                              data-action="file-move"
-                              onClick={() => setMovingFile(isMoving ? null : file.path)}
-                              className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-paper hover:text-ink"
-                            >
-                              <ChevronRightIcon className="h-3.5 w-3.5" />
-                            </button>
-
-                            {confirming === file.path ? (
-                              <button
-                                type="button"
-                                data-action="file-delete-confirm"
-                                onClick={() =>
-                                  void run(
-                                    window.api.files.trash(name, file.category, file.path)
-                                  )
-                                }
-                                className="rounded px-1.5 py-0.5 text-[11px] text-red-600 transition-colors hover:bg-red-50"
-                              >
-                                确认删除
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                title="删除到回收站"
-                                data-action="file-delete"
-                                onClick={() => armConfirm(file.path)}
-                                className="grid h-6 w-6 place-items-center rounded text-muted/70 transition-colors hover:bg-red-50 hover:text-red-600"
-                              >
-                                <TrashIcon className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-
-                            {isMoving && (
-                              <div className="absolute right-0 top-full z-20 mt-1 w-32 overflow-hidden rounded-lg border border-line bg-surface shadow-[0_8px_24px_rgb(0_0_0_/_0.12)]">
-                                {categories.filter((item) => item !== file.category).length > 0 ? (
-                                  categories
-                                    .filter((item) => item !== file.category)
-                                    .map((item) => (
-                                      <button
-                                        key={item}
-                                        type="button"
-                                        data-action="file-move-target"
-                                        onClick={() => void moveTo(file, item)}
-                                        className="block w-full px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-paper"
-                                      >
-                                        {item}
-                                      </button>
-                                    ))
-                                ) : (
-                                  <div className="px-3 py-1.5 text-[11px] text-muted/60">
-                                    没有其它分类
-                                  </div>
-                                )}
-                              </div>
-                            )}
                           </div>
                         </li>
                       )
@@ -877,9 +1372,10 @@ export default function ProjectDetail({ name, onBack }: Props) {
                 files={categoryFiles}
                 currentPath={path}
                 onSelectFolder={setPath}
-                onOpenFile={(file) =>
-                  void window.api.files.open(name, file.category, file.path)
-                }
+                onOpenFile={(file) => void openFile(file)}
+                onDropFiles={(event, folderPath) => {
+                  if (category) void moveDraggedItems(event, category, folderPath)
+                }}
               />
             </aside>
           )}
@@ -893,6 +1389,21 @@ export default function ProjectDetail({ name, onBack }: Props) {
           </div>
         )}
       </div>
+
+      <PopupMenu
+        open={menu !== null}
+        anchor={menu?.anchor ?? null}
+        items={menu?.items ?? []}
+        onClose={() => setMenu(null)}
+      />
+
+      {metaTarget && (
+        <FileMetaDialog
+          files={metaTarget}
+          onApply={(patch) => void applyMeta(patch)}
+          onClose={() => setMetaTarget(null)}
+        />
+      )}
     </div>
   )
 }

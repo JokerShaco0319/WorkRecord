@@ -21,6 +21,16 @@ async function collectMarkdown(dir: string, out: string[]): Promise<void> {
   }
 }
 
+/** 项目内文件标签/收藏等元数据，随快照一起备份 */
+async function collectMetaFiles(root: string, out: string[]): Promise<void> {
+  const projects = await readdir(join(root, 'projects'), { withFileTypes: true }).catch(() => [])
+  for (const project of projects) {
+    if (!project.isDirectory()) continue
+    const meta = join(root, 'projects', project.name, '.workrecord', 'file-meta.json')
+    if (await exists(meta)) out.push(meta)
+  }
+}
+
 async function prune(root: string, current: string): Promise<void> {
   const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
   const dirs = entries
@@ -49,6 +59,9 @@ export async function createBackup(vaultPath: string, today: string): Promise<nu
   const todo = join(vaultPath, 'todo.md')
   if (await exists(todo)) files.push(todo)
 
+  const markdownCount = files.length
+  await collectMetaFiles(vaultPath, files)
+
   for (const file of files) {
     const rel = file.slice(vaultPath.length + 1)
     const dest = join(target, rel)
@@ -57,7 +70,7 @@ export async function createBackup(vaultPath: string, today: string): Promise<nu
   }
 
   await prune(root, today)
-  return files.length
+  return markdownCount
 }
 
 export async function listBackups(vaultPath: string): Promise<BackupInfo[]> {
@@ -84,6 +97,8 @@ export async function restoreBackup(vaultPath: string, date: string): Promise<nu
 
   const files: string[] = []
   await collectMarkdown(root, files)
+  const markdownCount = files.length
+  await collectMetaFiles(root, files)
 
   for (const file of files) {
     const rel = file.slice(root.length + 1)
@@ -92,5 +107,5 @@ export async function restoreBackup(vaultPath: string, date: string): Promise<nu
     await copyFile(file, dest)
   }
 
-  return files.length
+  return markdownCount
 }

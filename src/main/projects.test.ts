@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -11,12 +12,15 @@ import {
   importFiles,
   listProjects,
   moveFile,
+  moveFiles,
+  moveItems,
   readProject,
   renameFile,
   renameFolder,
   resolveInsideCategory,
   setProjectStatus
 } from './projects'
+import { applyMetaPatch, markRecent, togglePinnedFolder, updateFileMeta } from './fileMeta'
 
 let vault: string
 let sourceDir: string
@@ -216,6 +220,185 @@ describe('文件重命名与移动', () => {
         .map((file) => file.name)
         .sort()
     ).toEqual(['a (1).md', 'a.md'])
+  })
+
+  it('移动文件夹时迁移标签、收藏、最近和固定状态', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+    await writeFile(join(sourceDir, 'c.md'), 'c', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '草图', [join(sourceDir, 'c.md')])
+
+    await updateFileMeta(vault, '项目A', (doc) => {
+      applyMetaPatch(doc, [{ category: '需求', path: '草图/c.md' }], {
+        addTags: ['重要'],
+        color: 'green',
+        favorite: true
+      })
+      markRecent(doc, '需求', '草图/c.md')
+      togglePinnedFolder(doc, '需求', '草图')
+    })
+
+    await moveItems(
+      vault,
+      '项目A',
+      [{ kind: 'folder', category: '需求', path: '草图' }],
+      '设计',
+      ''
+    )
+
+    const project = await readProject(vault, '项目A')
+    expect(project.folders.find((folder) => folder.path === '草图')?.pinned).toBe(true)
+    expect(project.files.find((file) => file.path === '草图/c.md')).toMatchObject({
+      tags: ['重要'],
+      color: 'green',
+      favorite: true
+    })
+    expect(project.recent).toEqual(['设计/草图/c.md'])
+  })
+
+  it('重命名文件夹后标签、最近和固定状态随路径迁移', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+    await writeFile(join(sourceDir, 'c.md'), 'c', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '草图', [join(sourceDir, 'c.md')])
+
+    await updateFileMeta(vault, '项目A', (doc) => {
+      applyMetaPatch(doc, [{ category: '需求', path: '草图/c.md' }], {
+        addTags: ['重要'],
+        favorite: true
+      })
+      markRecent(doc, '需求', '草图/c.md')
+      togglePinnedFolder(doc, '需求', '草图')
+    })
+
+    await renameFolder(vault, '项目A', '需求', '草图', '草图2')
+
+    const project = await readProject(vault, '项目A')
+    expect(project.folders.find((folder) => folder.path === '草图2')?.pinned).toBe(true)
+    expect(project.files.find((file) => file.path === '草图2/c.md')).toMatchObject({
+      tags: ['重要'],
+      favorite: true
+    })
+    expect(project.recent).toEqual(['需求/草图2/c.md'])
+  })
+
+  it('移动时忽略被文件夹包含的嵌套项', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+    await writeFile(join(sourceDir, 'c.md'), 'c', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '草图', [join(sourceDir, 'c.md')])
+
+    await moveItems(
+      vault,
+      '项目A',
+      [
+        { kind: 'folder', category: '需求', path: '草图' },
+        { kind: 'file', category: '需求', path: '草图/c.md' }
+      ],
+      '设计',
+      ''
+    )
+
+    const project = await readProject(vault, '项目A')
+    expect(project.files.map((file) => file.path)).toEqual(['草图/c.md'])
+    expect(project.folders.map((folder) => folder.path)).toEqual(['草图'])
+  })
+
+  it('拒绝把文件夹移动到自身后代，且不创建目标目录', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+
+    await expect(
+      moveItems(
+        vault,
+        '项目A',
+        [{ kind: 'folder', category: '需求', path: '草图' }],
+        '需求',
+        '草图/子目录'
+      )
+    ).rejects.toThrow(/自身或子目录/)
+
+    expect(existsSync(join(vault, 'projects', '项目A', '需求', '草图', '子目录'))).toBe(false)
+  })
+
+  it('移动文件夹重名时自动编号', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+    await createFolder(vault, '项目A', '设计', '', '草图')
+
+    await moveItems(
+      vault,
+      '项目A',
+      [{ kind: 'folder', category: '需求', path: '草图' }],
+      '设计',
+      ''
+    )
+
+    expect((await readProject(vault, '项目A')).folders.map((folder) => folder.path).sort()).toEqual([
+      '草图',
+      '草图 (1)'
+    ])
+  })
+
+  it('批量移动多个文件到子目录', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+    await writeFile(join(sourceDir, 'a.md'), 'x', 'utf-8')
+    await writeFile(join(sourceDir, 'b.md'), 'y', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '', [
+      join(sourceDir, 'a.md'),
+      join(sourceDir, 'b.md')
+    ])
+
+    await moveFiles(
+      vault,
+      '项目A',
+      [
+        { category: '需求', path: 'a.md' },
+        { category: '需求', path: 'b.md' }
+      ],
+      '需求',
+      '草图'
+    )
+
+    const files = (await readProject(vault, '项目A')).files
+    expect(files.map((file) => file.path).sort()).toEqual(['草图/a.md', '草图/b.md'])
+  })
+
+  it('批量移动到其它分类时重名自动改名', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await writeFile(join(sourceDir, 'a.md'), 'x', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '', [join(sourceDir, 'a.md')])
+    await importFiles(vault, '项目A', '设计', '', [join(sourceDir, 'a.md')])
+
+    await moveFiles(vault, '项目A', [{ category: '需求', path: 'a.md' }], '设计', '')
+
+    const names = (await readProject(vault, '项目A'))
+      .files.filter((file) => file.category === '设计')
+      .map((file) => file.name)
+      .sort()
+    expect(names).toEqual(['a (1).md', 'a.md'])
+  })
+
+  it('移动到当前目录时不产生重名副本', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await writeFile(join(sourceDir, 'a.md'), 'x', 'utf-8')
+    await importFiles(vault, '项目A', '需求', '', [join(sourceDir, 'a.md')])
+
+    await moveFiles(vault, '项目A', [{ category: '需求', path: 'a.md' }], '需求', '')
+
+    expect((await readProject(vault, '项目A')).files.map((file) => file.name)).toEqual(['a.md'])
+  })
+
+  it('批量移动会跳过目录路径', async () => {
+    await createProject(vault, '项目A', '2026-11-16')
+    await createFolder(vault, '项目A', '需求', '', '草图')
+
+    await moveFiles(vault, '项目A', [{ category: '需求', path: '草图' }], '设计', '')
+
+    const project = await readProject(vault, '项目A')
+    expect(project.folders.map((folder) => folder.path)).toContain('草图')
+    expect(project.files).toHaveLength(0)
   })
 
   it('设置项目状态并写入元文件', async () => {

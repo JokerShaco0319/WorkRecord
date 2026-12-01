@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { VaultInfo } from '@shared/api'
+import FileClipboardProvider from './components/FileClipboardProvider'
 import LayoutProvider from './components/LayoutProvider'
 import UpdateProvider from './components/UpdateProvider'
 import Welcome from './components/Welcome'
@@ -52,7 +53,9 @@ export default function App() {
         <div className="grid h-full place-items-center text-sm text-muted">正在加载…</div>
       ) : vault.path ? (
         <LayoutProvider>
-          <Workspace vault={vault} theme={theme} onToggleTheme={() => void toggleTheme()} />
+          <FileClipboardProvider>
+            <Workspace vault={vault} theme={theme} onToggleTheme={() => void toggleTheme()} />
+          </FileClipboardProvider>
         </LayoutProvider>
       ) : (
         <Welcome onReady={setVault} />

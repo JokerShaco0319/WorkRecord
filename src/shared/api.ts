@@ -3,6 +3,7 @@ import type { ProjectStatus } from './md/project'
 import type { Quadrant, TodoDoc, TodoInput, TodoTarget } from './md/todo'
 import type { ArchiveItem, ArchiveTarget } from './md/todoArchive'
 import type { UiLayout } from './layout'
+import type { FileColor } from './fileMeta'
 import type { UpdateBootstrap, UpdateCheckResult, UpdateProgress, UpdateSource } from './update'
 
 export interface VaultInfo {
@@ -21,6 +22,27 @@ export interface ProjectFileInfo {
   name: string
   size: number
   modified: string
+  tags: string[]
+  color: FileColor | null
+  favorite: boolean
+}
+
+export interface ProjectFileRef {
+  category: string
+  path: string
+}
+
+export interface ProjectItemRef {
+  kind: 'file' | 'folder'
+  category: string
+  path: string
+}
+
+export interface FileMetaPatch {
+  addTags?: string[]
+  removeTags?: string[]
+  color?: FileColor | null
+  favorite?: boolean
 }
 
 export interface ArchiveFileEntry {
@@ -49,6 +71,7 @@ export interface ProjectFolderInfo {
   category: string
   /** 相对分类目录的路径，例如「草图」 */
   path: string
+  pinned: boolean
 }
 
 export interface ProjectSummary {
@@ -68,6 +91,8 @@ export interface BackupInfo {
 export interface ProjectDetail extends ProjectSummary {
   files: ProjectFileInfo[]
   folders: ProjectFolderInfo[]
+  /** 最近打开的文件键：<分类>/<相对路径> */
+  recent: string[]
 }
 
 export interface WeeklyPreview {
@@ -202,9 +227,8 @@ export interface WorkRecordApi {
       dir: string,
       paths: string[]
     ): Promise<ProjectDetail>
-    open(project: string, category: string, path: string): Promise<void>
+    open(project: string, category: string, path: string): Promise<ProjectDetail>
     reveal(project: string, category: string, path: string): Promise<void>
-    trash(project: string, category: string, path: string): Promise<ProjectDetail>
     rename(
       project: string,
       category: string,
@@ -217,14 +241,28 @@ export interface WorkRecordApi {
       path: string,
       newName: string
     ): Promise<ProjectDetail>
-    move(
+    moveMany(
       project: string,
-      category: string,
-      path: string,
-      toCategory: string
+      items: ProjectItemRef[],
+      toCategory: string,
+      toPath: string
     ): Promise<ProjectDetail>
-    archive(project: string, category: string, path: string): Promise<ProjectDetail>
-    archiveFolder(project: string, category: string, path: string): Promise<ProjectDetail>
+    archiveMany(project: string, items: ProjectItemRef[]): Promise<ProjectDetail>
+    trashMany(project: string, items: ProjectItemRef[]): Promise<ProjectDetail>
+    transfer(
+      sourceProject: string,
+      items: ProjectItemRef[],
+      targetProject: string,
+      targetCategory: string,
+      targetPath: string,
+      mode: 'copy' | 'cut'
+    ): Promise<ProjectDetail>
+    updateMeta(
+      project: string,
+      refs: ProjectFileRef[],
+      patch: FileMetaPatch
+    ): Promise<ProjectDetail>
+    togglePinned(project: string, folder: ProjectFileRef): Promise<ProjectDetail>
     listArchived(project: string): Promise<ArchiveEntry[]>
     restoreArchived(project: string, id: string): Promise<ArchiveEntry[]>
     trashArchived(project: string, id: string): Promise<ArchiveEntry[]>
