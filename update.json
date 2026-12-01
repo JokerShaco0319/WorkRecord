@@ -1,11 +1,11 @@
 {
-  "version": "0.4.1",
-  "date": "2026-11-24",
-  "notes": "### 优化\n- 检查更新时先验证 GitCode 下载地址是否可用，不可用时自动回退到 GitHub，更新弹窗显示实际下载源\n- 更换程序图标：以书页、铅笔与星芒组成的黑白图形矢量重绘，托盘图标同步更新",
-  "sha256": "459d224283ee3bfd36e1086e07530a13ac2cb054729ef6ceefbc27f4f26e2fb3",
+  "version": "0.4.4",
+  "date": "2026-12-02",
+  "notes": "### 新增\n- 新建项目时可选程序员、项目经理、产品经理预设，自动创建对应分类目录\n- 支持自定义分类，创建时可填写，也可留空后在项目页添加\n\n### 修复\n- 没有分类的项目可以正常添加第一个分类",
+  "sha256": "abc753376de015e900b3d39deda577c062e8c5a073fe0d8f435aa03777f3b7ef",
   "downloads": {
-    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.1/WorkRecord-Setup-0.4.1.exe",
-    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.4.1/WorkRecord-Setup-0.4.1.exe",
-    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.1/WorkRecord-Setup-0.4.1.exe"
+    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe",
+    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe",
+    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe"
   }
 }
