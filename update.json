@@ -1,11 +1,11 @@
 {
-  "version": "0.4.4",
-  "date": "2026-12-02",
-  "notes": "### 新增\n- 新建项目时可选程序员、项目经理、产品经理预设，自动创建对应分类目录\n- 支持自定义分类，创建时可填写，也可留空后在项目页添加\n\n### 修复\n- 没有分类的项目可以正常添加第一个分类",
-  "sha256": "abc753376de015e900b3d39deda577c062e8c5a073fe0d8f435aa03777f3b7ef",
+  "version": "0.4.6",
+  "date": "2026-12-24",
+  "notes": "### 新增\n- 项目资产架构使用 React Flow 自动展示已有加密资产，支持拖动卡片、标注有向关系和查看组件详情。布局和连线随项目加密保存，锁定后隐藏画布和详情。",
+  "sha256": "41414635e173b9024aecbac86ee92272495282288beb671cea66dd086f24a000",
   "downloads": {
-    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe",
-    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe",
-    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.4/WorkRecord-Setup-0.4.4.exe"
+    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.6/WorkRecord-Setup-0.4.6.exe",
+    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.4.6/WorkRecord-Setup-0.4.6.exe",
+    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.4.6/WorkRecord-Setup-0.4.6.exe"
   }
 }
