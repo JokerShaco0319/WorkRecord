@@ -45,6 +45,8 @@ export default function DayView({ initialDate }: { initialDate?: string }) {
     }
   }, [])
 
+  useEffect(() => window.api.timeline.onChanged(() => { void load(selected) }), [load, selected])
+
   useEffect(() => {
     if (previousSelected.current !== selected) {
       previousSelected.current = selected

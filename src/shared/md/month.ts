@@ -9,6 +9,8 @@ import {
 import { FENCE_RE, frontmatterEnd, insertBlock, sectionEnd } from './section'
 
 export interface DailyEntry {
+  id?: string
+  attachmentIds?: string[]
   /** 'HH:mm'，未写时间时为 null */
   time: string | null
   /** [[项目名]]，未关联项目时为 null */
@@ -51,6 +53,8 @@ export interface DayDoc {
 }
 
 export interface EntryInput {
+  id?: string
+  attachmentIds?: string[]
   time?: string | null
   project?: string | null
   content: string
@@ -85,7 +89,9 @@ export function parseEntryLine(line: string, index: number): DailyEntry | null {
   const bullet = BULLET_RE.exec(line)
   if (!bullet) return null
 
-  let rest = bullet[1]
+  const marker = /\s+<!--wr:([a-f0-9-]{36})((?:,[a-f0-9-]{36})*)-->\s*$/i.exec(bullet[1])
+  const metadata = marker ? { id: marker[1], attachmentIds: marker[2].split(',').filter(Boolean) } : {}
+  let rest = marker ? bullet[1].slice(0, marker.index) : bullet[1]
   let done = false
 
   const check = CHECKBOX_RE.exec(rest)
@@ -117,7 +123,7 @@ export function parseEntryLine(line: string, index: number): DailyEntry | null {
   const content = rest.trim()
   if (!content && !project) return null
 
-  return { time, project, content, tags, done, line: index, raw: line }
+  return { ...metadata, time, project, content, tags, done, line: index, raw: line }
 }
 
 /** 在某一周的 7 天里找出 'MM-DD' 对应的完整日期 */
@@ -216,6 +222,10 @@ export function serializeEntry(input: EntryInput): string {
   if (content) segments.push(content)
   for (const tag of input.tags ?? []) segments.push(`#${tag}`)
 
+  if (input.id && /^[a-f0-9-]{36}$/i.test(input.id)) {
+    const ids = (input.attachmentIds ?? []).filter(id => /^[a-f0-9-]{36}$/i.test(id))
+    segments.push(`<!--wr:${[input.id, ...new Set(ids)].join(',')}-->`)
+  }
   return segments.join(' ')
 }
 
@@ -349,7 +359,8 @@ export function updateEntry(
 ): string {
   const index = locateEntry(raw, month, date, target)
   const lines = raw.split('\n')
-  lines[index] = entryLine
+  const oldMarker = /\s+<!--wr:[a-f0-9,-]+-->\s*$/i.exec(target.raw)
+  lines[index] = oldMarker && !entryLine.includes('<!--wr:') ? entryLine + oldMarker[0] : entryLine
   return lines.join('\n')
 }
 

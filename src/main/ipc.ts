@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, isAbsolute } from 'node:path'
 import type {
   AppSettings,
   Asset,
+  GraphChange,
   BackupInfo,
   CompletedTodo,
   FileMetaPatch,
@@ -73,7 +75,7 @@ import {
   restoreArchiveEntry,
   trashArchiveEntry
 } from './archive'
-import { listAssets, removeAsset, saveAsset } from './assets'
+import { readAssetGraph, changeAssetGraph, listAssets, removeAsset, saveAsset } from './assets'
 import { closeCapture, resizeCapture } from './capture'
 import {
   applyMetaPatch,
@@ -170,6 +172,8 @@ async function writeMonthRaw(vaultPath: string, month: string, raw: string): Pro
   const filePath = monthFilePath(vaultPath, month)
   await mkdir(dirname(filePath), { recursive: true })
   await writeFile(filePath, raw, 'utf-8')
+  fileIndex.setVault(vaultPath)
+  await fileIndex.refreshMonth(month)
 }
 
 function todoFilePath(vaultPath: string): string {
@@ -186,6 +190,7 @@ async function readTodoRaw(vaultPath: string): Promise<string> {
 
 async function writeTodoRaw(vaultPath: string, raw: string): Promise<void> {
   await writeFile(todoFilePath(vaultPath), raw, 'utf-8')
+  await fileIndex.refreshPaths(vaultPath, ['todo.md'])
 }
 
 async function weeklyContext(vaultPath: string, week: string) {
@@ -201,6 +206,36 @@ async function weeklyContext(vaultPath: string, week: string) {
 }
 
 export function registerIpc(getWindow: () => BrowserWindow | null): void {
+  fileIndex.onChange = () => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('index:changed')
+    }
+  }
+  ipcMain.handle('timeline:read', async (_, project: string) => {
+    fileIndex.setVault(await requireVault())
+    return fileIndex.timeline(project)
+  })
+  ipcMain.handle('timeline:drop', async (_, project: string, paths: string[]) => {
+    const vault = await requireVault()
+    fileIndex.setVault(vault)
+    const root = projectDirPath(vault, project)
+    const ids: string[] = []
+    for (const path of paths) {
+      const rel = relative(root, path).replaceAll('\\', '/')
+      let [category, ...parts] = rel.split('/')
+      if (isAbsolute(rel) || !parts.length || [category,...parts].some(p => p.startsWith('.'))) {
+        category = '附件'
+        parts = await importFiles(vault, project, category, '', [path])
+        if (!parts.length) continue
+      }
+      ids.push(await fileIndex.bind(project, category, parts.join('/')))
+    }
+    return ids
+  })
+  ipcMain.handle('timeline:bind', async (_, project: string, category: string, path: string) => {
+    fileIndex.setVault(await requireVault())
+    return fileIndex.bind(project, category, path)
+  })
   ipcMain.handle('vault:get', async (): Promise<VaultInfo> => {
     const config = await readAppConfig()
     return { path: config.vaultPath }
@@ -243,7 +278,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       const vaultPath = await requireVault()
       const month = monthKeyForDate(date)
       const raw = await readMonthRaw(vaultPath, month)
-      const next = appendEntry(raw, month, date, serializeEntry(input))
+      const next = appendEntry(raw, month, date, serializeEntry({ ...input, id: input.id ?? randomUUID() }))
 
       await writeMonthRaw(vaultPath, month, next)
       return dayDoc(parseMonth(month, next), date)
@@ -469,6 +504,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       if (result.canceled || result.filePaths.length === 0) return null
 
       await importFiles(vaultPath, project, category, dir, result.filePaths)
+      await fileIndex.refreshPaths(vaultPath, [`projects/${project}/${category}/${dir}`.replace(/\/$/, '')])
       return readProject(vaultPath, project)
     }
   )
@@ -484,6 +520,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       await importFiles(vaultPath, project, category, dir, paths)
+      await fileIndex.refreshPaths(vaultPath, [`projects/${project}/${category}/${dir}`.replace(/\/$/, '')])
       return readProject(vaultPath, project)
     }
   )
@@ -535,6 +572,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       await renameFile(vaultPath, project, category, path, newName)
+      await fileIndex.refreshPaths(vaultPath, [`projects/${project}/${category}`])
       return readProject(vaultPath, project)
     }
   )
@@ -550,6 +588,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       await renameFolder(vaultPath, project, category, path, newName)
+      await fileIndex.refreshPaths(vaultPath, [`projects/${project}/${category}`])
       return readProject(vaultPath, project)
     }
   )
@@ -565,6 +604,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     ): Promise<ProjectDetail> => {
       const vaultPath = await requireVault()
       await moveItems(vaultPath, project, Array.isArray(items) ? items : [], toCategory, toPath)
+      await fileIndex.refreshPaths(vaultPath, [`projects/${project}`])
       return readProject(vaultPath, project)
     }
   )
@@ -631,6 +671,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
         targetPath,
         mode
       )
+      await fileIndex.refreshPaths(vaultPath, [`projects/${sourceProject}`, `projects/${targetProject}`])
       return readProject(vaultPath, targetProject)
     }
   )
@@ -782,6 +823,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
     await mkdir(dirname(filePath), { recursive: true })
     await writeFile(filePath, next, 'utf-8')
+    await fileIndex.refreshPaths(vaultPath, [relative(vaultPath, filePath).replaceAll('\\', '/')])
     return next
   })
 
@@ -793,6 +835,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       const filePath = weeklyFilePath(vaultPath, week)
       await mkdir(dirname(filePath), { recursive: true })
       await writeFile(filePath, raw, 'utf-8')
+      await fileIndex.refreshPaths(vaultPath, [relative(vaultPath, filePath).replaceAll('\\', '/')])
       return raw
     }
   )
@@ -933,7 +976,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
       raw,
       month,
       today,
-      serializeEntry({ time: formatTimeHm(new Date()), content })
+      serializeEntry({ id: randomUUID(), time: formatTimeHm(new Date()), content })
     )
 
     await writeMonthRaw(vaultPath, month, next)
@@ -978,6 +1021,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
     return { configured: await isConfigured(vaultPath), unlocked: false }
   })
 
+  ipcMain.handle('assets:graph', async (_, project: string) => readAssetGraph(await requireVault(), project))
+  ipcMain.handle('assets:change', async (_, project: string, change: GraphChange) =>
+    changeAssetGraph(await requireVault(), project, change))
   ipcMain.handle('assets:list', async (_event, project: string): Promise<Asset[]> => {
     const vaultPath = await requireVault()
     return listAssets(vaultPath, project)

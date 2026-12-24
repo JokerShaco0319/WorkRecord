@@ -2,7 +2,6 @@ import { readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { SearchHit } from '@shared/api'
 import { parseMonth } from '@shared/md/month'
-import { parseTodo } from '@shared/md/todo'
 import { FileIndex, fileIndex } from './fileIndex'
 
 interface WalkedFile {
@@ -48,55 +47,7 @@ export async function searchVault(
 
   index.setVault(vaultPath)
 
-  const hits: SearchHit[] = []
-
-  for (const file of await listMarkdown(join(vaultPath, 'daily'))) {
-    const month = basename(file.rel, '.md')
-    if (!/^\d{4}-\d{2}$/.test(month)) continue
-
-    const raw = await readFile(file.abs, 'utf-8').catch(() => '')
-    for (const week of parseMonth(month, raw).weeks) {
-      for (const day of week.days) {
-        for (const entry of day.entries) {
-          const haystack = `${entry.content} ${entry.project ?? ''} ${entry.tags.join(' ')}`
-          if (!haystack.toLowerCase().includes(needle)) continue
-          hits.push({
-            kind: 'entry',
-            date: day.date,
-            time: entry.time,
-            project: entry.project,
-            content: entry.content
-          })
-        }
-      }
-    }
-  }
-
-  const todoRaw = await readFile(join(vaultPath, 'todo.md'), 'utf-8').catch(() => '')
-  if (todoRaw) {
-    for (const item of parseTodo(todoRaw).items) {
-      if (!item.content.toLowerCase().includes(needle)) continue
-      hits.push({
-        kind: 'todo',
-        quadrant: item.quadrant,
-        content: item.content,
-        done: item.done
-      })
-    }
-  }
-
-  for (const file of await listMarkdown(join(vaultPath, 'weekly'))) {
-    const week = basename(file.rel, '.md')
-    if (!/^\d{4}-W\d{2}$/.test(week)) continue
-
-    const raw = await readFile(file.abs, 'utf-8').catch(() => '')
-    for (const line of raw.split('\n')) {
-      const text = line.replace(/^#{1,6}\s*/, '').trim()
-      if (!text || text.startsWith('---') || /^(week|range):/.test(text)) continue
-      if (!text.toLowerCase().includes(needle)) continue
-      hits.push({ kind: 'weekly', week, text })
-    }
-  }
+  const hits = await index.entries(needle, limit)
 
   for (const hit of await index.search(needle)) {
     hits.push({

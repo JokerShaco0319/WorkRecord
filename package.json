@@ -1,7 +1,7 @@
 {
   "name": "workrecord",
   "productName": "WorkRecord",
-  "version": "0.4.4",
+  "version": "0.4.6",
   "description": "本地 Markdown 工作记录与待办",
   "author": "WorkRecord",
   "main": "./out/main/index.js",
@@ -76,5 +76,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@xyflow/react": "^13.1.0"
   }
 }

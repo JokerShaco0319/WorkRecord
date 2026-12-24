@@ -277,10 +277,11 @@ export async function importFiles(
   category: string,
   dir: string,
   sourcePaths: string[]
-): Promise<void> {
+): Promise<string[]> {
   const targetDir = resolveInsideCategory(vaultPath, project, category, dir)
   await mkdir(targetDir, { recursive: true })
 
+  const imported: string[] = []
   for (const source of sourcePaths) {
     const info = await stat(source).catch(() => null)
     if (!info || !info.isFile()) continue
@@ -288,7 +289,9 @@ export async function importFiles(
     const target = await uniqueTargetPath(targetDir, basename(source))
     if (resolve(target) === resolve(source)) continue
     await copyFile(source, target)
+    imported.push(basename(target))
   }
+  return imported
 }
 
 export async function createFolder(

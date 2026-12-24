@@ -1,10 +1,13 @@
-import { watch, type FSWatcher } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { extname, join } from 'node:path'
-import { projectsRoot } from './projects'
+import { watch, mkdirSync, type FSWatcher } from 'node:fs'
+import { lstat, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { parseTodo } from '@shared/md/todo'
+import { parseMonth, type DailyEntry } from '@shared/md/month'
+import type { SearchHit, TimelineEntry } from '@shared/api'
 
 const MAX_CONTENT_BYTES = 256 * 1024
-const MAX_DEPTH = 8
 const MAX_NAME_HITS = 24
 const MAX_CONTENT_HITS = 24
 const SKIP_DIRS = new Set(['node_modules', '__pycache__'])
@@ -82,346 +85,338 @@ const TEXT_EXTENSIONS = new Set([
   'groovy'
 ])
 
-interface IndexedFile {
-  project: string
-  category: string
-  path: string
-  name: string
-  abs: string
-  text: boolean
-  size: number
-  mtimeMs: number
+interface FileRow {
+  rel: string
+  identity: string
+  stamp: string
+  body: string
+}
+interface Binding { id: string; rel: string; identity: string }
+
+function fileRef(rel: string) {
+  const [, project, category, ...parts] = rel.split('/')
+  return { project, category, path: parts.join('/'), name: parts.at(-1)! }
 }
 
-export interface FileIndexHit {
-  project: string
-  category: string
-  path: string
-  name: string
-  match: 'name' | 'content'
-  snippet?: string
+function relevant(rel: string) {
+  const parts = rel.split('/')
+  return ['projects', 'daily', 'weekly', 'todo.md'].includes(parts[0]) &&
+    parts.every(p => p && !p.startsWith('.') && !SKIP_DIRS.has(p))
 }
 
-interface FileIndexOptions {
-  /** 测试环境可关闭目录监听，避免文件写入触发后台重建 */
-  watch?: boolean
-}
+export class FileIndex {
+  private vault = ''
+  private db?: DatabaseSync
+  private queue: Promise<unknown> = Promise.resolve()
+  private watcher?: FSWatcher
+  private timer?: NodeJS.Timeout
+  private recovery?: NodeJS.Timeout
+  private dirty = new Set<string>()
+  private vaultIdentity = ''
+  private relocated = false
+  private bindings: Binding[] = []
+  onChange?: () => void
 
-function isTextFile(name: string): boolean {
-  return TEXT_EXTENSIONS.has(extname(name).slice(1).toLowerCase())
-}
+  constructor(private options: { watch?: boolean } = {}) {}
 
-async function mapLimit<T>(
-  items: T[],
-  limit: number,
-  task: (item: T) => Promise<void>
-): Promise<void> {
-  let cursor = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const item = items[cursor]
-      cursor += 1
-      await task(item)
+  setVault(vault: string | null) {
+    if ((vault ?? '') === this.vault) return
+    this.dispose()
+    if (!vault) return
+    this.vault = vault
+    mkdirSync(join(vault, '.workrecord'), { recursive: true })
+    this.db = new DatabaseSync(join(vault, '.workrecord', 'search.sqlite'))
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS files(rel TEXT PRIMARY KEY, identity TEXT, stamp TEXT, body TEXT, nameLower TEXT, bodyLower TEXT);
+      CREATE INDEX IF NOT EXISTS files_identity ON files(identity);
+      CREATE TABLE IF NOT EXISTS records(source TEXT, project TEXT, date TEXT, line INTEGER, payload TEXT, words TEXT);
+      CREATE TABLE IF NOT EXISTS record_files(source TEXT, line INTEGER, attachment TEXT);
+      CREATE INDEX IF NOT EXISTS record_files_attachment ON record_files(attachment);
+      CREATE INDEX IF NOT EXISTS record_files_source ON record_files(source);
+      CREATE TABLE IF NOT EXISTS notes(source TEXT, kind TEXT, words TEXT, payload TEXT);
+      CREATE INDEX IF NOT EXISTS notes_source ON notes(source);
+      CREATE INDEX IF NOT EXISTS records_project ON records(project,date);
+      CREATE INDEX IF NOT EXISTS records_source ON records(source);
+    `)
+    this.enqueue(async () => {
+      try {
+        const info = await lstat(vault, { bigint: true })
+        const rootIdentity = `${info.dev}:${info.ino}:${info.birthtimeNs}`
+        if (this.vault !== vault) return
+        this.vaultIdentity = rootIdentity
+        const raw = await readFile(join(vault, '.workrecord', 'attachment-links.json'), 'utf8')
+        if (this.vault !== vault) return
+        const catalog = JSON.parse(raw)
+        this.bindings = Array.isArray(catalog) ? catalog : catalog.files
+        this.relocated = Boolean(catalog.root && catalog.root !== rootIdentity)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      }
+      await this.sync(['projects', 'daily', 'weekly', 'todo.md'])
+    }).catch(console.error)
+    if (this.options.watch !== false) {
+      this.watch()
+      this.recovery = setInterval(() => {
+        this.watch()
+        void this.refresh().catch(console.error)
+      }, 60_000)
+      this.recovery.unref()
     }
-  })
-  await Promise.all(workers)
-}
+  }
 
-async function walkCategory(
-  dir: string,
-  project: string,
-  category: string,
-  prefix: string,
-  depth: number,
-  files: IndexedFile[]
-): Promise<void> {
-  if (depth > MAX_DEPTH) return
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const db = this.db
+    const next = this.queue.catch(() => {}).then(() => {
+      if (!db || db !== this.db) throw new Error('资料库已切换')
+      return fn()
+    })
+    this.queue = next
+    return next
+  }
 
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue
-    const relative = prefix ? `${prefix}/${entry.name}` : entry.name
+  private watch() {
+    if (this.watcher) return
+    try {
+      this.watcher = watch(this.vault, { recursive: true }, (_, name) => {
+        const rel = name?.replaceAll('\\', '/')
+        if (rel && !relevant(rel)) return
+        for (const path of rel ? [rel] : ['daily','projects','weekly','todo.md']) this.dirty.add(path)
+        if (!this.timer) this.timer = setTimeout(() => {
+          this.timer = undefined
+          const paths = [...this.dirty]
+          this.dirty.clear()
+          void this.enqueue(() => this.sync(paths)).catch(console.error)
+        }, 80)
+      })
+      this.watcher.on('error', () => { this.watcher?.close(); this.watcher = undefined })
+      this.watcher.unref()
+    } catch { this.watcher = undefined }
+  }
 
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue
-      await walkCategory(join(dir, entry.name), project, category, relative, depth + 1, files)
-      continue
+  refresh() {
+    if (!this.db) return Promise.resolve()
+    return this.enqueue(() => this.sync(['projects', 'daily', 'weekly', 'todo.md']))
+  }
+
+  refreshPaths(vault: string, paths: string[]) {
+    this.setVault(vault)
+    return this.enqueue(() => this.sync(paths.filter(relevant)))
+  }
+
+  refreshMonth(month: string) {
+    return this.enqueue(() => this.sync([`daily/${month.slice(0,4)}/${month}.md`]))
+  }
+
+  private async sync(paths: string[]) {
+    const db = this.db!
+    const vault = this.vault
+    const updates: FileRow[] = []
+    const removed = new Set<string>()
+    const known = db.prepare('SELECT rel,stamp FROM files WHERE rel=? OR (rel>=? AND rel<?)')
+    const pending = new Set(paths)
+    const roots = [...pending].filter(path => {
+      let parent = path
+      while (parent.includes('/')) {
+        parent = parent.slice(0, parent.lastIndexOf('/'))
+        if (pending.has(parent)) return false
+      }
+      return true
+    })
+    for (const root of roots) {
+      if (db !== this.db) return
+      const old = new Map(known.all(root, root + '/', root + '0').map(row => [String(row.rel),String(row.stamp)]))
+      async function visit(rel: string): Promise<void> {
+        const abs = join(vault, rel)
+        let info
+        try { info = await lstat(abs, { bigint: true }) }
+        catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e }
+        if (info.isDirectory()) {
+          for (const entry of await readdir(abs)) {
+            const child = rel + '/' + entry
+            if (relevant(child)) await visit(child)
+          }
+          return
+        }
+        const daily = /^daily\/\d{4}\/\d{4}-\d{2}\.md$/.test(rel)
+        const note = rel === 'todo.md' || /^weekly\/(?:[^/]+\/)*\d{4}-W\d{2}\.md$/.test(rel)
+        if (!info.isFile() || (!daily && !note && !(rel.startsWith('projects/') && rel.split('/').length >= 4))) return
+        const identity = `${info.dev}:${info.ino}:${info.birthtimeNs}`
+        const stamp = `${identity}:${info.size}:${info.mtimeNs}`
+        const previous = old.get(rel)
+        old.delete(rel)
+        if (previous === stamp) return
+        const text = daily || note || (TEXT_EXTENSIONS.has(extname(rel).slice(1).toLowerCase()) && info.size <= MAX_CONTENT_BYTES)
+        let body = ''
+        if (text) {
+          try { body = await readFile(abs, 'utf8') }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') { removed.add(rel); return }
+            // Locked documents keep their previous snapshot. The next reconciliation retries them.
+            if (previous) return
+            updates.push({ rel, identity, stamp: '', body: '' })
+            return
+          }
+        }
+        updates.push({rel,identity,stamp,body})
+      }
+      await visit(root)
+      for (const path of old.keys()) removed.add(path)
     }
+    if (db !== this.db) return
+    const del = db.prepare('DELETE FROM records WHERE source=?')
+    const deleteLinks = db.prepare('DELETE FROM record_files WHERE source=?')
+    const addLink = db.prepare('INSERT INTO record_files VALUES(?,?,?)')
+    const deleteNotes = db.prepare('DELETE FROM notes WHERE source=?')
+    const putNote = db.prepare('INSERT INTO notes VALUES(?,?,?,?)')
+    const put = db.prepare('INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?)')
+    const entry = db.prepare('INSERT INTO records VALUES(?,?,?,?,?,?)')
+    db.exec('BEGIN')
+    try {
+      for (const rel of removed) {
+        db.prepare('DELETE FROM files WHERE rel=?').run(rel)
+        del.run(rel)
+        deleteLinks.run(rel)
+        deleteNotes.run(rel)
+      }
+      for (const f of updates) {
+        put.run(f.rel,f.identity,f.stamp,f.body,basename(f.rel).toLowerCase(),f.body.toLowerCase())
+        if (f.rel === 'todo.md') {
+          deleteNotes.run(f.rel)
+          for (const { content, quadrant, done } of parseTodo(f.body).items) {
+            putNote.run(f.rel, 'todo', content.toLowerCase(), JSON.stringify({ kind: 'todo', content, quadrant, done }))
+          }
+        } else if (f.rel.startsWith('weekly/')) {
+          deleteNotes.run(f.rel)
+          const week = basename(f.rel, '.md')
+          for (const line of f.body.split('\n')) {
+            const text = line.replace(/^#{1,6}\s*/, '').trim()
+            if (text && !text.startsWith('---') && !/^(week|range):/.test(text))
+              putNote.run(f.rel, 'weekly', text.toLowerCase(), JSON.stringify({ kind: 'weekly', week, text }))
+          }
+        }
+        if (!f.rel.startsWith('daily/')) continue
+        del.run(f.rel)
+        deleteLinks.run(f.rel)
+        for (const week of parseMonth(basename(f.rel,'.md'),f.body).weeks)
+          for (const day of week.days)
+            for (const e of day.entries) {
+              for (const id of e.attachmentIds ?? []) addLink.run(f.rel, e.line, id)
+              entry.run(f.rel,e.project,day.date,e.line,JSON.stringify(e),[e.content,e.project,...e.tags].join(' ').toLowerCase())
+            }
+      }
+      db.exec('COMMIT')
+    } catch (e) { db.exec('ROLLBACK'); throw e }
+    let changed = false
+    const bindings = this.bindings.map(b => {
+      const matches = db.prepare('SELECT rel FROM files WHERE identity=?').all(b.identity)
+      if (matches.length === 1 && matches[0].rel !== b.rel) {
+        changed = true
+        return {...b,rel:String(matches[0].rel)}
+      }
+      if (this.relocated) {
+        const row = db.prepare('SELECT identity FROM files WHERE rel=?').get(b.rel)
+        if (row) return { ...b, identity: String(row.identity) }
+      }
+      return b
+    })
+    if (changed || this.relocated) await this.saveBindings(bindings)
+    this.relocated = false
+    if (updates.length || removed.size ||
+        roots.some(p => p.startsWith('projects/'))) this.onChange?.()
+  }
 
-    if (!entry.isFile()) continue
-    files.push({
-      project,
-      category,
-      path: relative,
-      name: entry.name,
-      abs: join(dir, entry.name),
-      text: isTextFile(entry.name),
-      size: 0,
-      mtimeMs: 0
+  private async saveBindings(bindings: Binding[]) {
+    const path = join(this.vault,'.workrecord','attachment-links.json')
+    const db = this.db
+    const tmp = path + '.' + randomUUID() + '.tmp'
+    await writeFile(tmp, JSON.stringify({ root: this.vaultIdentity, files: bindings }), 'utf8')
+    await rename(tmp,path)
+    if (db === this.db) this.bindings = bindings
+  }
+
+  bind(project: string, category: string, path: string) {
+    return this.enqueue(async () => {
+      const rel = ['projects',project,category,path].join('/')
+      if (!relevant(rel) || rel.split('/').includes('..') || rel.includes('\\')) throw new Error('附件路径无效')
+      await this.sync([rel])
+      const row = this.db!.prepare('SELECT identity FROM files WHERE rel=?').get(rel)
+      if (!row) throw new Error('附件已移动或尚未完成索引，请刷新后重试')
+      const existing = this.bindings.find(b => b.rel === rel && b.identity === row.identity)
+      if (existing) return existing.id
+      const binding = { id: randomUUID(), rel, identity: String(row.identity) }
+      await this.saveBindings([...this.bindings,binding])
+      return binding.id
     })
   }
-}
 
-async function walkProjects(root: string): Promise<IndexedFile[]> {
-  const files: IndexedFile[] = []
-  const projects = await readdir(root, { withFileTypes: true }).catch(() => [])
-
-  for (const project of projects) {
-    if (!project.isDirectory() || project.name.startsWith('.')) continue
-    const projectDir = join(root, project.name)
-    const categories = await readdir(projectDir, { withFileTypes: true }).catch(() => [])
-
-    for (const category of categories) {
-      if (!category.isDirectory() || category.name.startsWith('.')) continue
-      await walkCategory(
-        join(projectDir, category.name),
-        project.name,
-        category.name,
-        '',
-        0,
-        files
+  async timeline(project: string): Promise<TimelineEntry[]> {
+    await this.queue
+    const db = this.db!
+    const exists = db.prepare('SELECT 1 FROM files WHERE rel=? AND identity=?')
+    const refs = new Map(this.bindings.map(binding => [binding.id, {
+      id: binding.id, ...fileRef(binding.rel), missing: !exists.get(binding.rel, binding.identity)
+    }]))
+    const localIds = [...refs.values()].filter(ref => ref.project === project).map(ref => ref.id)
+    const rows = db.prepare(`
+      SELECT date,payload FROM records
+      WHERE project=? OR (source,line) IN (
+        SELECT source,line FROM record_files WHERE attachment IN (SELECT value FROM json_each(?))
       )
-    }
-  }
-
-  return files
-}
-
-function compareHits(a: FileIndexHit, b: FileIndexHit): number {
-  return (
-    a.project.localeCompare(b.project) ||
-    a.category.localeCompare(b.category) ||
-    a.path.localeCompare(b.path)
-  )
-}
-
-/**
- * 项目文件的搜索索引：文件名覆盖全部文件，正文只索引常见文本类型且单文件不超过 256KB。
- * 索引完全从磁盘重建，不写任何派生数据。
- */
-export class FileIndex {
-  private readonly watchChanges: boolean
-  private vaultPath: string | null = null
-  private generation = 0
-  private files: IndexedFile[] = []
-  private content = new Map<string, Buffer>()
-  private stamps = new Map<string, string>()
-  private ready: Promise<void> = Promise.resolve()
-  private watcher: FSWatcher | null = null
-  private refreshTimer: NodeJS.Timeout | null = null
-
-  constructor(options: FileIndexOptions = {}) {
-    this.watchChanges = options.watch ?? true
-  }
-
-  setVault(vaultPath: string | null): void {
-    if (this.vaultPath === vaultPath) return
-
-    this.closeWatcher()
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer)
-      this.refreshTimer = null
-    }
-
-    this.generation += 1
-    this.vaultPath = vaultPath
-    this.files = []
-    this.content.clear()
-    this.stamps.clear()
-
-    if (!vaultPath) {
-      this.ready = Promise.resolve()
-      return
-    }
-
-    this.ready = this.rebuild(this.generation)
-    this.openWatcher()
-  }
-
-  async refresh(): Promise<void> {
-    const generation = this.generation
-    this.ready = this.ready.then(() => this.rebuild(generation))
-    await this.ready
-  }
-
-  async search(needle: string): Promise<FileIndexHit[]> {
-    await this.ready
-
-    const lower = needle.toLowerCase()
-    if (!lower) return []
-
-    const needles = Buffer.from(lower, 'utf-8')
-    const nameHits: FileIndexHit[] = []
-    const contentHits: IndexedFile[] = []
-    const named = new Set<string>()
-
-    for (const file of this.files) {
-      if (!file.name.toLowerCase().includes(lower)) continue
-      named.add(file.abs)
-      nameHits.push({
-        project: file.project,
-        category: file.category,
-        path: file.path,
-        name: file.name,
-        match: 'name'
+      ORDER BY date DESC,line DESC
+    `).all(project, JSON.stringify(localIds))
+    return rows.map(row => {
+      const item: DailyEntry = JSON.parse(String(row.payload))
+      const attachments = (item.attachmentIds ?? []).map(id => refs.get(id) ?? {
+        id, project, category: '', path: '', name: '附件待定位', missing: true
       })
-      if (nameHits.length >= MAX_NAME_HITS) break
+      return { date: String(row.date), ...item, attachments }
+    })
+  }
+
+  async entries(needle: string, limit: number): Promise<SearchHit[]> {
+    await this.queue
+    const entries: SearchHit[] = this.db!.prepare('SELECT date,payload FROM records WHERE instr(words,?) ORDER BY date DESC LIMIT ?').all(needle,limit).map(row => {
+      const e = JSON.parse(String(row.payload))
+      return {kind:'entry',date:String(row.date),project:e.project,time:e.time,content:e.content}
+    })
+    for (const kind of ['todo', 'weekly']) {
+      const remaining = limit - entries.length
+      if (remaining <= 0) break
+      for (const row of this.db!.prepare('SELECT payload FROM notes WHERE kind=? AND instr(words,?) LIMIT ?').all(kind, needle, remaining)) {
+        entries.push(JSON.parse(String(row.payload)))
+      }
     }
+    return entries
+  }
 
-    for (const file of this.files) {
-      if (named.has(file.abs)) continue
-      const text = this.content.get(file.abs)
-      if (!text) continue
-      if (text.indexOf(needles) < 0) continue
-      contentHits.push(file)
-      if (contentHits.length >= MAX_CONTENT_HITS) break
-    }
-
-    nameHits.sort(compareHits)
-
-    const snippets = await Promise.all(
-      contentHits.map((file) => this.snippet(file.abs, lower))
-    )
-
+  async search(needle: string) {
+    await this.queue
+    const db = this.db!
+    const name = db.prepare("SELECT rel FROM files WHERE rel GLOB 'projects/*' AND instr(nameLower,?) ORDER BY rel LIMIT ?")
+    const content = db.prepare("SELECT rel,body FROM files WHERE rel GLOB 'projects/*' AND NOT instr(nameLower,?) AND instr(bodyLower,?) ORDER BY rel LIMIT ?")
+    const lower = needle.toLowerCase()
     return [
-      ...nameHits,
-      ...contentHits
-        .map((file, index) => ({
-          project: file.project,
-          category: file.category,
-          path: file.path,
-          name: file.name,
-          match: 'content' as const,
-          snippet: snippets[index]
-        }))
-        .sort(compareHits)
+      ...name.all(lower,MAX_NAME_HITS).map(row => ({...fileRef(String(row.rel)),match:'name' as const,snippet:undefined})),
+      ...content.all(lower,lower,MAX_CONTENT_HITS).map(row => {
+        const body = String(row.body)
+        const at = body.toLowerCase().indexOf(lower)
+        return {...fileRef(String(row.rel)),match:'content' as const,snippet:body.slice(Math.max(0,at-30),at+lower.length+70).replace(/\s+/g,' ')}
+      })
     ]
   }
 
-  dispose(): void {
-    this.closeWatcher()
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer)
-      this.refreshTimer = null
-    }
-    this.generation += 1
-    this.vaultPath = null
-    this.files = []
-    this.content.clear()
-    this.stamps.clear()
-    this.ready = Promise.resolve()
-  }
-
-  private async snippet(abs: string, needle: string): Promise<string | undefined> {
-    try {
-      const raw = await readFile(abs, 'utf-8')
-      const at = raw.toLowerCase().indexOf(needle)
-      if (at < 0) return undefined
-
-      const start = Math.max(0, at - 30)
-      const end = Math.min(raw.length, at + needle.length + 70)
-      const text = raw.slice(start, end).replace(/\s+/g, ' ').trim()
-      return `${start > 0 ? '…' : ''}${text}${end < raw.length ? '…' : ''}`
-    } catch {
-      return undefined
-    }
-  }
-
-  private async rebuild(generation: number): Promise<void> {
-    const vaultPath = this.vaultPath
-    if (!vaultPath) return
-
-    try {
-      const files = await walkProjects(projectsRoot(vaultPath))
-
-      await mapLimit(
-        files.filter((file) => file.text),
-        32,
-        async (file) => {
-          const info = await stat(file.abs).catch(() => null)
-          if (!info || !info.isFile()) {
-            file.text = false
-            return
-          }
-          file.size = info.size
-          file.mtimeMs = info.mtimeMs
-        }
-      )
-
-      const nextContent = new Map<string, Buffer>()
-      const nextStamps = new Map<string, string>()
-      const pending: IndexedFile[] = []
-
-      for (const file of files) {
-        if (!file.text || file.size > MAX_CONTENT_BYTES) continue
-        const stamp = `${file.size}:${file.mtimeMs}`
-        const existing = this.content.get(file.abs)
-        if (existing && this.stamps.get(file.abs) === stamp) {
-          nextContent.set(file.abs, existing)
-          nextStamps.set(file.abs, stamp)
-          continue
-        }
-        pending.push(file)
-      }
-
-      await mapLimit(pending, 8, async (file) => {
-        try {
-          const raw = await readFile(file.abs)
-          const lower = raw.toString('utf-8').toLowerCase()
-          nextContent.set(file.abs, Buffer.from(lower, 'utf-8'))
-          nextStamps.set(file.abs, `${file.size}:${file.mtimeMs}`)
-        } catch {
-          // 读不到的文件跳过正文索引，文件名仍然可以搜索
-        }
-      })
-
-      if (generation !== this.generation || vaultPath !== this.vaultPath) return
-
-      this.files = files
-      this.content = nextContent
-      this.stamps = nextStamps
-    } catch (err) {
-      console.error('构建项目文件索引失败：', err)
-    }
-  }
-
-  private openWatcher(): void {
-    if (!this.watchChanges || !this.vaultPath) return
-
-    try {
-      const watcher = watch(
-        projectsRoot(this.vaultPath),
-        { recursive: true },
-        () => this.scheduleRefresh()
-      )
-      watcher.on('error', () => {
-        watcher.close()
-        if (this.watcher === watcher) this.watcher = null
-      })
-      watcher.unref()
-      this.watcher = watcher
-    } catch {
-      this.watcher = null
-    }
-  }
-
-  private closeWatcher(): void {
+  dispose() {
     this.watcher?.close()
-    this.watcher = null
-  }
-
-  private scheduleRefresh(): void {
-    if (!this.watchChanges) return
-    if (this.refreshTimer) clearTimeout(this.refreshTimer)
-
-    const generation = this.generation
-    const timer = setTimeout(() => {
-      this.refreshTimer = null
-      this.ready = this.ready.then(() => this.rebuild(generation))
-    }, 800)
-    timer.unref()
-    this.refreshTimer = timer
+    this.watcher = undefined
+    clearTimeout(this.timer)
+    clearInterval(this.recovery)
+    this.timer = undefined
+    this.dirty.clear()
+    this.db?.close()
+    this.db = undefined
+    this.vault = ''
+    this.relocated = false
+    this.bindings = []
   }
 }
-
 export const fileIndex = new FileIndex()

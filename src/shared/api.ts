@@ -1,3 +1,4 @@
+import type { DailyEntry } from './md/month'
 import type { DayDoc, EntryInput, EntryTarget } from './md/month'
 import type { ProjectStatus, ProjectPresetKey } from './md/project'
 import type { Quadrant, TodoDoc, TodoInput, TodoTarget } from './md/todo'
@@ -131,6 +132,21 @@ export interface AppSettings {
   uiLayout: UiLayout
 }
 
+export interface AssetRelation {
+  id: string
+  source: string
+  target: string
+  label: string
+}
+export interface AssetGraph {
+  positions: Record<string, { x: number; y: number }>
+  relations: AssetRelation[]
+}
+export type GraphChange =
+  | { kind: 'move'; id: string; position: { x: number; y: number } }
+  | { kind: 'connect'; relation: AssetRelation }
+  | { kind: 'disconnect'; id: string }
+
 export interface AssetField {
   id: string
   label: string
@@ -179,7 +195,18 @@ export interface StatsReport {
   completed: CompletedTodo[]
 }
 
+export interface TimelineEntry extends DailyEntry {
+  date: string
+  attachments: { id: string; project: string; category: string; path: string; name: string; missing: boolean }[]
+}
+
 export interface WorkRecordApi {
+  timeline: {
+    read(project: string): Promise<TimelineEntry[]>
+    drop(project: string, paths: string[]): Promise<string[]>
+    bind(project: string, category: string, path: string): Promise<string>
+    onChanged(callback: () => void): () => void
+  }
   vault: {
     get(): Promise<VaultInfo>
     choose(): Promise<VaultInfo>
@@ -329,6 +356,8 @@ export interface WorkRecordApi {
     lock(): Promise<SecurityStatus>
   }
   assets: {
+    graph(project: string): Promise<AssetGraph>
+    change(project: string, change: GraphChange): Promise<AssetGraph>
     list(project: string): Promise<Asset[]>
     save(project: string, asset: Asset): Promise<Asset[]>
     remove(project: string, id: string): Promise<Asset[]>

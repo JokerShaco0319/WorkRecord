@@ -3,6 +3,16 @@ import type { WorkRecordApi } from '@shared/api'
 import type { UpdateProgress } from '@shared/update'
 
 const api: WorkRecordApi = {
+  timeline: {
+    read: project => ipcRenderer.invoke('timeline:read', project),
+    drop: (project, paths) => ipcRenderer.invoke('timeline:drop', project, paths),
+    bind: (project, category, path) => ipcRenderer.invoke('timeline:bind', project, category, path),
+    onChanged: callback => {
+      const listener = () => callback()
+      ipcRenderer.on('index:changed', listener)
+      return () => { ipcRenderer.removeListener('index:changed', listener) }
+    }
+  },
   vault: {
     get: () => ipcRenderer.invoke('vault:get'),
     choose: () => ipcRenderer.invoke('vault:choose'),
@@ -158,6 +168,8 @@ const api: WorkRecordApi = {
     lock: () => ipcRenderer.invoke('security:lock')
   },
   assets: {
+    graph: project => ipcRenderer.invoke('assets:graph', project),
+    change: (project, change) => ipcRenderer.invoke('assets:change', project, change),
     list: (project) => ipcRenderer.invoke('assets:list', project),
     save: (project, asset) => ipcRenderer.invoke('assets:save', project, asset),
     remove: (project, id) => ipcRenderer.invoke('assets:remove', project, id),

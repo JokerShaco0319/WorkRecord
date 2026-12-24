@@ -10,6 +10,8 @@ import type { ProjectStatus } from '@shared/md/project'
 import { colorHex, metaKey, type FileColor } from '@shared/fileMeta'
 import { FILE_DRAG_TYPE, hasFileDrag, readFileDrag } from '../fileDrag'
 import useItemSelection, { itemKey } from '../hooks/useItemSelection'
+import ProjectTimeline from './ProjectTimeline'
+import type { TimelineEntry } from '@shared/api'
 import AssetsPanel from './AssetsPanel'
 import { useFileClipboard } from './FileClipboardProvider'
 import FileActionBar from './FileActionBar'
@@ -63,7 +65,7 @@ function baseName(value: string): string {
 export default function ProjectDetail({ name, onBack }: Props) {
   const [detail, setDetail] = useState<ProjectDetailData | null>(null)
   const [category, setCategory] = useState<string | null>(null)
-  const [mode, setMode] = useState<'files' | 'assets' | 'archived'>('files')
+  const [mode, setMode] = useState<'timeline' | 'files' | 'assets' | 'archived'>('timeline')
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [newCategory, setNewCategory] = useState('')
@@ -83,6 +85,16 @@ export default function ProjectDetail({ name, onBack }: Props) {
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ anchor: HTMLElement; items: PopupMenuItem[] } | null>(null)
   const [metaTarget, setMetaTarget] = useState<ProjectFileInfo[] | null>(null)
+  const [entries, setEntries] = useState<TimelineEntry[]>([])
+  const [source, setSource] = useState<{ id: string; name: string } | null>(null)
+  const references = new Map<string, string>()
+  for (const entry of entries) {
+    for (const attachment of entry.attachments) {
+      if (!attachment.missing && attachment.project === name) {
+        references.set(attachment.category + '/' + attachment.path, attachment.id)
+      }
+    }
+  }
   const clipboard = useFileClipboard()
 
   const load = useCallback(async () => {
@@ -97,8 +109,20 @@ export default function ProjectDetail({ name, onBack }: Props) {
   }, [name])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    let live = true
+    let generation = 0
+    const refresh = async () => {
+      const current = ++generation
+      try {
+        const rows = await window.api.timeline.read(name)
+        if (live && current === generation) setEntries(rows)
+      } catch (e) { if (live) setError(String(e)) }
+    }
+    const update = () => { void load(); void refresh() }
+    const unsubscribe = window.api.timeline.onChanged(update)
+    update()
+    return () => { live = false; unsubscribe() }
+  }, [load, name])
 
   const loadArchived = useCallback(async () => {
     setArchivedLoading(true)
@@ -716,8 +740,9 @@ export default function ProjectDetail({ name, onBack }: Props) {
               <div className="flex rounded-lg border border-line bg-paper p-0.5">
                 {(
                   [
+                    ['timeline', '时间轴'],
                     ['files', '文件'],
-                    ['assets', '加密资产'],
+                    ['assets', '资产架构'],
                     ['archived', '归档']
                   ] as const
                 ).map(([key, label]) => (
@@ -725,7 +750,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
                     key={key}
                     type="button"
                     data-action={`project-mode-${key}`}
-                    onClick={() => setMode(key)}
+                    onClick={() => { setSource(null); setMode(key) }}
                     className={`rounded-[6px] px-2.5 py-1 text-[11px] transition-colors ${
                       mode === key
                         ? 'bg-surface font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0_/_0.06)]'
@@ -845,8 +870,11 @@ export default function ProjectDetail({ name, onBack }: Props) {
       >
         <div className="mx-auto flex h-full w-full max-w-[1120px] gap-4">
           <div className="min-w-0 flex-1 overflow-y-auto pb-4">
-            {mode === 'assets' ? (
-              <AssetsPanel project={name} />
+            {mode === 'timeline' ? (
+              <ProjectTimeline project={name} entries={entries} files={detail?.files ?? []}
+                source={source} clearSource={() => setSource(null)} />
+            ) : mode === 'assets' ? (
+              <AssetsPanel key={name} project={name} />
             ) : mode === 'archived' ? (
               <div>
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -1292,6 +1320,13 @@ export default function ProjectDetail({ name, onBack }: Props) {
                           ) : (
                             <div className="flex min-w-0 flex-1 items-center gap-1.5">
                               <span className="min-w-0 truncate text-[13px]">{file.name}</span>
+                               {references.has(file.category + '/' + file.path) && (
+                                <button className="text-xs text-accent" onClick={event => {
+                                  event.stopPropagation()
+                                  setSource({ id: references.get(file.category + '/' + file.path)!, name: file.name })
+                                  setMode('timeline')
+                                }}>原记录</button>
+                              )}
                               {file.tags.slice(0, 2).map((tag) => (
                                 <button
                                   key={tag}

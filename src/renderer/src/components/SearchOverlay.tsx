@@ -34,6 +34,8 @@ function describe(hit: SearchHit): { title: string; meta: string } {
 }
 
 export default function SearchOverlay({ onClose, onOpen }: Props) {
+  const [revision, setRevision] = useState(0)
+  useEffect(() => window.api.timeline.onChanged(() => setRevision(n => n + 1)), [])
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const [active, setActive] = useState(0)
@@ -69,7 +71,7 @@ export default function SearchOverlay({ onClose, onOpen }: Props) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [query])
+  }, [query, revision])
 
   useEffect(() => {
     if (active >= hits.length) setActive(0)

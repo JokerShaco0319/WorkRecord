@@ -7,6 +7,8 @@ import {
 } from 'react'
 import type { Asset, AssetField, SecurityStatus } from '@shared/api'
 
+import AssetCanvas from './AssetCanvas'
+
 let counter = 0
 function newId(): string {
   counter += 1
@@ -33,6 +35,7 @@ export default function AssetsPanel({ project }: { project: string }) {
   const [draft, setDraft] = useState<Asset | null>(null)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
+  const [selected, setSelected] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const [clearSeconds, setClearSeconds] = useState(12)
   const revealTimers = useRef(new Map<string, number>())
@@ -166,6 +169,9 @@ export default function AssetsPanel({ project }: { project: string }) {
       revealTimers.current.clear()
 
       setStatus(await window.api.security.lock())
+      setSelected(null)
+      setConfirmingId(null)
+      setCopied(null)
       setAssets([])
       setDraft(null)
       setRevealed(new Set())
@@ -327,7 +333,7 @@ export default function AssetsPanel({ project }: { project: string }) {
       {status.unlocked && (
         <>
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-[11px] text-muted">{assets.length} 条加密记录</span>
+            <span className="text-[11px] text-muted">{assets.length} 个组件</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -350,6 +356,12 @@ export default function AssetsPanel({ project }: { project: string }) {
             </div>
           </div>
 
+          {assets.length > 0 && <AssetCanvas project={project} assets={assets} inspect={id => {
+            setSelected(id)
+            setDraft(null)
+            setConfirmingId(null)
+            setRevealed(new Set())
+          }} />}
           {draft && (
             <div
               className="mb-3 rounded-xl border border-accent/40 bg-surface p-4"
@@ -377,6 +389,7 @@ export default function AssetsPanel({ project }: { project: string }) {
                     />
                     <input
                       data-asset-input
+                      type={field.secret ? 'password' : 'text'}
                       value={field.value}
                       onChange={(event) => updateField(field.id, { value: event.target.value })}
                       placeholder="内容"
@@ -451,8 +464,8 @@ export default function AssetsPanel({ project }: { project: string }) {
             </div>
           )}
 
-          <div className="space-y-2">
-            {assets.map((asset) => (
+          <div className="mt-3 space-y-2">
+            {assets.filter(asset => asset.id === selected).map((asset) => (
               <div key={asset.id} className="rounded-xl border border-line bg-surface p-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-baseline gap-2">
