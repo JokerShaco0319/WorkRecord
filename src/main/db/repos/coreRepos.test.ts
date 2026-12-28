@@ -377,6 +377,19 @@ describe('ReportsRepo', () => {
     expect(count('work_reports')).toBe(1)
   })
 
+  it('仅在汇总正文被手动改写时标记 edited', () => {
+    records.create({ projectId: null, date: '2026-12-28', content: '一' })
+    const initial = reports.generate('weekly', '2026-12-28')
+    expect(initial.edited).toBe(false)
+
+    expect(reports.saveDraft('weekly', '2026-12-28', initial.autoText, '备注').edited).toBe(false)
+    records.create({ projectId: null, date: '2026-12-29', content: '二' })
+    expect(reports.get('weekly', '2026-12-28')).toMatchObject({ stale: true, edited: false })
+
+    expect(reports.saveDraft('weekly', '2026-12-28', '手工改写', '备注').edited).toBe(true)
+    expect(reports.generate('weekly', '2026-12-28').edited).toBe(false)
+  })
+
   it('未生成且正文未改写时自动同步；改写后仅提示过期', () => {
     records.create({ projectId: null, date: '2026-12-28', content: '一' })
     const initial = reports.get('weekly', '2026-12-28')

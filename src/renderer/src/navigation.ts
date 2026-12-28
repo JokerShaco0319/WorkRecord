@@ -131,6 +131,7 @@ export function matchesShortcut(event: KeyboardEvent, shortcut: string): boolean
 
   const pressed = event.key === ' ' ? 'space' : event.key.toLowerCase()
   if (pressed === key) return true
-  // 非拉丁键盘布局下按物理键匹配
-  return !/^[a-z]$/.test(pressed) && event.code.toLowerCase() === `key${key}`
+  // 非拉丁键盘布局、Shift + 数字时按物理键匹配
+  const code = event.code.toLowerCase()
+  return !/^[a-z]$/.test(pressed) && (code === `key${key}` || code === `digit${key}`)
 }

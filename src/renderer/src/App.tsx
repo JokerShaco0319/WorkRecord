@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AppSettings, BootstrapState, LegacyDetection } from '@shared/api'
-import AppShell, { PageHeader, type ToastMessage } from './components/AppShell'
+import AppShell, { type ToastMessage } from './components/AppShell'
 import FileInfoModal from './components/FileInfoModal'
 import GlobalSearchModal from './components/GlobalSearchModal'
 import MigrationWizardModal from './components/MigrationWizardModal'
@@ -25,6 +25,8 @@ import {
 } from './navigation'
 import ProjectDetailPage from './pages/projects/ProjectDetailPage'
 import ProjectsPage from './pages/projects/ProjectsPage'
+import ReportsPage from './pages/reports/ReportsPage'
+import SettingsPage from './pages/settings/SettingsPage'
 import WorkbenchPage from './pages/workbench/WorkbenchPage'
 
 /** 活跃事件上报间隔；需明显小于最短的自动锁定时长 */
@@ -343,7 +345,6 @@ function SetupScreen({
   )
 }
 
-/** 尚为占位的页面在后续任务接入 */
 function Page({
   route,
   onComposeConsumed
@@ -366,20 +367,8 @@ function Page({
         />
       )
     case 'reports':
-      return <Placeholder title="工作报告">周报与月报</Placeholder>
+      return <ReportsPage target={route} />
     case 'settings':
-      return <Placeholder title="系统设置">数据目录、备份恢复、密码与安全、快捷键与常规</Placeholder>
+      return <SettingsPage />
   }
-}
-
-function Placeholder({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <>
-      <PageHeader title={title} />
-      <section className="card mt-5">
-        <p className="hint">{children}</p>
-        <p className="hint">页面内容将在后续版本步骤中接入。</p>
-      </section>
-    </>
-  )
 }

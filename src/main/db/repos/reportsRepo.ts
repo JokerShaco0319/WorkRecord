@@ -72,6 +72,7 @@ export class ReportsRepo {
         extraText: stored?.extra_text ?? '',
         generated: stored?.generated === 1,
         stale: !!stored && stored.source_hash !== hash,
+        edited: !!stored && hashOf(stored.auto_text) !== stored.source_hash,
         updatedAt: stored?.updated_at ?? null
       }
     })

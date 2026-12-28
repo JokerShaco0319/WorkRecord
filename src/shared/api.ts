@@ -430,6 +430,8 @@ export interface WorkReportDoc {
   generated: boolean
   /** 生成后底层记录已变更 */
   stale: boolean
+  /** 汇总正文被手动改写过，重新生成前需要确认 */
+  edited: boolean
   /** 尚未持久化时为 null */
   updatedAt: string | null
 }

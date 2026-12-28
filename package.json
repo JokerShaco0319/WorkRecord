@@ -1,8 +1,8 @@
 {
   "name": "workrecord",
   "productName": "WorkRecord",
-  "version": "0.4.13",
-  "description": "本地 Markdown 工作记录与待办",
+  "version": "0.5.0",
+  "description": "本地工作记录、待办与项目管理",
   "author": "WorkRecord",
   "main": "./out/main/index.js",
   "license": "MIT",
@@ -53,17 +53,11 @@
     }
   },
   "devDependencies": {
-    "@codemirror/commands": "^6.11.1",
-    "@codemirror/lang-markdown": "^6.5.2",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "codemirror": "^6.0.2",
     "dompurify": "^3.4.18",
     "electron": "^45.3.3",
     "electron-builder": "^26.18.0",
@@ -76,8 +70,5 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
-  },
-  "dependencies": {
-    "@xyflow/react": "^13.1.0"
   }
 }
