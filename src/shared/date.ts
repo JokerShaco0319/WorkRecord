@@ -59,3 +59,40 @@ export function addMonthsToMonthKey(month: string, delta: number): string {
   const date = new Date(year, monthNumber - 1 + delta, 1)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
+
+export function monthStartKey(month: string): string {
+  return `${month}-01`
+}
+
+export function monthEndKey(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const last = new Date(year, monthNumber, 0, 12, 0, 0, 0)
+  return formatDateKey(last)
+}
+
+export interface CalendarCell {
+  date: string
+  inMonth: boolean
+  weekStart: string
+}
+
+/** 按周一到周日排布、覆盖整月的周网格 */
+export function buildMonthGrid(month: string): CalendarCell[][] {
+  const first = parseDateKey(monthStartKey(month))
+  const offset = (first.getDay() + 6) % 7
+  const cursor = new Date(first)
+  cursor.setDate(cursor.getDate() - offset)
+
+  const rows: CalendarCell[][] = []
+  do {
+    const weekStart = formatDateKey(cursor)
+    const row: CalendarCell[] = []
+    for (let i = 0; i < 7; i++) {
+      const date = formatDateKey(cursor)
+      row.push({ date, inMonth: date.startsWith(month), weekStart })
+      cursor.setDate(cursor.getDate() + 1)
+    }
+    rows.push(row)
+  } while (formatDateKey(cursor).startsWith(month))
+  return rows
+}

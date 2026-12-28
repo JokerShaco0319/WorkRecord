@@ -1,334 +1,611 @@
-import type { DailyEntry } from './md/month'
-import type { DayDoc, EntryInput, EntryTarget } from './md/month'
-import type { ProjectStatus, ProjectPresetKey } from './md/project'
-import type { Quadrant, TodoDoc, TodoInput, TodoTarget } from './md/todo'
-import type { ArchiveItem, ArchiveTarget } from './md/todoArchive'
-import type { UiLayout } from './layout'
-import type { FileColor } from './fileMeta'
+/**
+ * WorkRecord 0.5.0 主进程与渲染进程之间的数据契约。
+ *
+ * 约定：
+ * - 日期为 `YYYY-MM-DD`，时间为 `HH:mm`，月份为 `YYYY-MM`，时间戳为 ISO 8601 字符串；
+ * - 实体 ID 均为 SQLite 自增整数；
+ * - 失败时以中文错误消息 reject，用户取消系统对话框返回 null / 空数组 / false。
+ */
 import type { UpdateBootstrap, UpdateCheckResult, UpdateProgress, UpdateSource } from './update'
 
-export interface VaultInfo {
-  path: string | null
-}
-
-export interface MonthFile {
-  month: string
-  raw: string
-}
-
-export interface DraftAttachment { id: string; category: string; path: string }
-
-export interface ProjectFileInfo {
-  category: string
-  /** 相对分类目录的路径，使用 / 分隔，例如「草图/a.png」 */
-  path: string
-  name: string
-  size: number
-  modified: string
-  tags: string[]
-  color: FileColor | null
-  favorite: boolean
-}
-
-export interface ProjectFileRef {
-  category: string
-  path: string
-}
-
-export interface ProjectItemRef {
-  kind: 'file' | 'folder'
-  category: string
-  path: string
-}
-
-export interface FileMetaPatch {
-  addTags?: string[]
-  removeTags?: string[]
-  color?: FileColor | null
-  favorite?: boolean
-}
-
-export interface ArchiveFileEntry {
-  /** 原项目相对路径，例如「需求/草图/a.md」 */
-  path: string
-  name: string
-  size: number
-  modified: string
-}
-
-export interface ArchiveEntry {
-  id: string
-  /** 被归档的根节点，项目相对路径 */
-  root: string
-  name: string
-  kind: 'file' | 'folder'
-  category: string
-  archivedAt: string
-  /** 归档记录包含的所有文件（含依赖） */
-  files: ArchiveFileEntry[]
-  /** 0.3.0 之前产生的归档，没有依赖清单 */
-  legacy: boolean
-}
-
-export interface ProjectFolderInfo {
-  category: string
-  /** 相对分类目录的路径，例如「草图」 */
-  path: string
-  pinned: boolean
-}
-
-export interface ProjectSummary {
-  name: string
-  description: string
-  categories: string[]
-  status: ProjectStatus
-  fileCount: number
-  updatedAt: string | null
-}
-
-export interface BackupInfo {
-  date: string
-  files: number
-}
-
-export interface ProjectDetail extends ProjectSummary {
-  files: ProjectFileInfo[]
-  folders: ProjectFolderInfo[]
-  /** 最近打开的文件键：<分类>/<相对路径> */
-  recent: string[]
-}
-
-export interface WeeklyPreview {
-  week: string
-  start: string
-  end: string
-  title: string
-  body: string
-  entryCount: number
-  projectCount: number
-}
-
-export type SearchHit =
-  | { kind: 'entry'; id?: string; line: number; raw: string; date: string; time: string | null; project: string | null; content: string }
-  | { kind: 'todo'; line: number; raw: string; quadrant: Quadrant; content: string; done: boolean }
-  | { kind: 'weekly'; line: number; week: string; text: string }
-  | {
-      kind: 'project-file'
-      identity: string
-      project: string
-      category: string
-      name: string
-      /** 分类内的相对路径，嵌套目录时包含目录名 */
-      path: string
-      match: 'name' | 'content'
-      snippet?: string
-    }
+// ---------------------------------------------------------------- 设置与启动
 
 export interface AppSettings {
   theme: 'light' | 'dark'
-  secretClearSeconds: number
-  launchAtLogin: boolean
+  /** 实体文件根目录，未配置时为 null；只能经 chooseFileRoot / changeFileRoot 修改 */
+  fileRoot: string | null
+  /** 资产空闲自动锁定秒数，0 表示不自动锁定 */
+  lockSeconds: number
+  clipboardExpirySeconds: number
+  shortcutSearch: string
+  shortcutQuickCapture: string
   backupReminderEnabled: boolean
+  /** HH:mm */
   backupReminderTime: string
   updateCheckEnabled: boolean
   updateSource: UpdateSource
-  uiLayout: UiLayout
+  launchAtLogin: boolean
 }
 
-export interface AssetRelation {
-  id: string
-  source: string
-  target: string
-  label: string
-}
-export interface AssetGraph {
-  positions: Record<string, { x: number; y: number }>
-  relations: AssetRelation[]
-}
-export type GraphChange =
-  | { kind: 'move'; id: string; position: { x: number; y: number } }
-  | { kind: 'connect'; relation: AssetRelation }
-  | { kind: 'disconnect'; id: string }
-
-export interface AssetField {
-  id: string
-  label: string
-  value: string
-  secret: boolean
+export interface BootstrapState {
+  fileRoot: string | null
+  dbPath: string
+  needsFileRoot: boolean
+  /** 非 null 时应弹出迁移向导 */
+  legacyDetection: LegacyDetection | null
+  settings: AppSettings
 }
 
-export interface Asset {
-  icon?: string
-  id: string
-  title: string
-  fields: AssetField[]
-  notes: string
+// ---------------------------------------------------------------- 旧版迁移
+
+export interface LegacyDetection {
+  /** 旧版 0.4.x 工作库根目录 */
+  path: string
+  /** 旧库内的 projects 目录，可直接复用为实体文件目录 */
+  projectsDir: string
+  projectCount: number
+  hasDaily: boolean
+  hasTodo: boolean
+  hasEncryptedAssets: boolean
+}
+
+export interface MigrationOptions {
+  legacyPath: string
+  /** 迁移后的实体文件根目录；fileMode 为 reuse 时即旧库 projects 目录 */
+  fileRoot: string
+  fileMode: 'copy' | 'reuse'
+  /** 暂不迁移旧加密资产 */
+  skipAssets: boolean
+  /** 解密旧版 assets.enc 的原主密码 */
+  legacyPassword?: string
+  /** 新主密码；省略时沿用 legacyPassword。旧密码不足 8 位时必须提供 */
+  newPassword?: string
+}
+
+export interface MigrationProgress {
+  /** 当前阶段，1 ~ totalStages */
+  stage: number
+  totalStages: number
+  stageLabel: string
+  /** 总体进度 0 ~ 100 */
+  percent: number
+  detail?: string
+}
+
+export interface MigrationResult {
+  projects: number
+  files: number
+  records: number
+  todos: number
+  archivedTodos: number
+  reports: number
+  assets: number
+  relations: number
+  /** 非致命告警 */
+  warnings: string[]
+}
+
+// ---------------------------------------------------------------- 项目
+
+/** 0 进行中 / 1 暂停 / 2 已归档 */
+export type ProjectStatus = 0 | 1 | 2
+
+export interface ProjectListFilter {
+  keyword?: string
+  /** 省略表示全部状态 */
+  status?: ProjectStatus
+}
+
+export interface ProjectInput {
+  name: string
+  description?: string
+  status?: ProjectStatus
+}
+
+export interface ProjectSummary {
+  id: number
+  name: string
+  description: string
+  status: ProjectStatus
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+  recordCount: number
+  /** 未完成且未归档的待办数 */
+  openTodoCount: number
+  assetCount: number
+  fileCount: number
+  lastWorkDate: string | null
+  lastWorkSummary: string | null
+}
+
+export interface ProjectOverview {
+  project: ProjectSummary
+  /** 最新 5 条工作记录 */
+  recentRecords: WorkRecordItem[]
+  /** 本项目未完成且未归档的待办 */
+  openTodos: TodoItem[]
+}
+
+// ---------------------------------------------------------------- 工作记录
+
+export interface RecordFileRef {
+  id: number
+  projectId: number
+  projectName: string
+  name: string
+  relPath: string
+  missing: boolean
+}
+
+export interface WorkRecordItem {
+  id: number
+  projectId: number | null
+  projectName: string | null
+  date: string
+  time: string
+  /** 空字符串表示未分类 */
+  kind: string
+  /** 0 ~ 100 */
+  progress: number | null
+  content: string
+  labels: string[]
+  files: RecordFileRef[]
+  createdAt: string
   updatedAt: string
 }
+
+export interface WorkRecordInput {
+  /** null 表示日常记录 */
+  projectId: number | null
+  /** projectId 为 null 时按名称匹配项目，不存在则新建 */
+  projectName?: string
+  date: string
+  /** 省略时取当前时间 */
+  time?: string
+  kind?: string
+  progress?: number | null
+  content: string
+  /** 正文中的 #标签 由主进程自动提取，这里仅传额外标签 */
+  labels?: string[]
+  /** 关联的已有项目文件；更新时省略表示保持不变，传入则整体替换 */
+  fileIds?: number[]
+  /**
+   * 需导入「工作附件」目录并关联的本地文件绝对路径。
+   * 记录无项目归属时导入「日常资料」项目。
+   */
+  attachmentPaths?: string[]
+}
+
+export interface WorkRecordFilter {
+  /** 省略表示全部项目，null 表示仅未归属项目 */
+  projectId?: number | null
+  dateFrom?: string
+  dateTo?: string
+  label?: string
+  kind?: string
+  keyword?: string
+  limit?: number
+}
+
+// ---------------------------------------------------------------- 待办
+
+/** 0 重要且紧急 / 1 重要不紧急 / 2 紧急不重要 / 3 不重要不紧急 */
+export type QuadrantIndex = 0 | 1 | 2 | 3
+
+export interface TodoItem {
+  id: number
+  /** null 表示个人待办 */
+  projectId: number | null
+  projectName: string | null
+  quadrant: QuadrantIndex
+  content: string
+  done: boolean
+  archived: boolean
+  archivedDate: string | null
+  dueDate: string | null
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TodoInput {
+  projectId: number | null
+  quadrant: QuadrantIndex
+  content: string
+  dueDate?: string | null
+}
+
+export interface TodoArchiveFilter {
+  keyword?: string
+  /** 省略表示全部，null 表示仅个人待办 */
+  projectId?: number | null
+  quadrant?: QuadrantIndex
+  /** 归档月份 */
+  month?: string
+  /** 从 1 开始 */
+  page?: number
+  /** 默认 8 */
+  pageSize?: number
+}
+
+export interface PagedResult<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+// ---------------------------------------------------------------- 文件
+
+export interface FolderNode {
+  id: number
+  projectId: number
+  parentId: number | null
+  name: string
+  /** 相对项目根目录，使用 / 分隔 */
+  relPath: string
+  isAttachmentRoot: boolean
+  children: FolderNode[]
+}
+
+export interface ProjectFileItem {
+  id: number
+  projectId: number
+  folderId: number
+  name: string
+  /** 相对项目根目录，使用 / 分隔 */
+  relPath: string
+  size: number
+  mtimeMs: number
+  favorite: boolean
+  /** 磁盘上已移走或缺失 */
+  missing: boolean
+  tags: string[]
+  /** 关联的工作记录数 */
+  recordCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProjectFileTree {
+  projectId: number
+  projectName: string
+  /** 一级目录，子目录嵌套在 children 中 */
+  folders: FolderNode[]
+  /** 项目内全部文件（扁平），按 folderId 归组 */
+  files: ProjectFileItem[]
+}
+
+// ---------------------------------------------------------------- 共享字典
+
+export interface AssetSubtypeItem {
+  id: number
+  name: string
+  isHardware: boolean
+  iconIndex: number
+  color: string
+  /** 正在使用该子类型的资产数 */
+  assetCount: number
+}
+
+export interface AssetSubtypeInput {
+  /** 省略或 null 表示新增 */
+  id?: number | null
+  name: string
+  isHardware: boolean
+  iconIndex: number
+  color: string
+}
+
+export interface FileTagItem {
+  id: number
+  name: string
+  fileCount: number
+}
+
+// ---------------------------------------------------------------- 安全与资产
 
 export interface SecurityStatus {
   configured: boolean
   unlocked: boolean
 }
 
-export interface ProjectStat {
+export interface AssetItem {
+  id: number
+  projectId: number
+  subtypeId: number
+  subtypeName: string
+  isHardware: boolean
+  iconIndex: number
+  color: string
+  title: string
+  /** 账号为登录名，硬件为型号 / 序列号 */
+  ref: string
+  /** 账号为服务地址，硬件为存放位置 */
+  extra: string
+  /** 账号密码；硬件为 null */
+  secret: string | null
+  /** 自定义属性 [属性名, 属性值] */
+  properties: [string, string][]
+  /** 是否明文显示此条目的字段 */
+  visible: boolean
+  x: number
+  y: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AssetInput {
+  /** 省略或 null 表示新增 */
+  id?: number | null
+  isHardware: boolean
+  /** 同类别内按名称匹配子类型，不存在则新建 */
+  subtypeName: string
+  iconIndex: number
+  title: string
+  ref: string
+  extra: string
+  secret: string | null
+  properties: [string, string][]
+  visible: boolean
+  x?: number
+  y?: number
+}
+
+export interface AssetRelationItem {
+  id: number
+  projectId: number
+  sourceId: number
+  targetId: number
+  label: string
+}
+
+export interface AssetRelationInput {
+  /** 省略或 null 表示新增 */
+  id?: number | null
+  sourceId: number
+  targetId: number
+  label: string
+}
+
+export interface ProjectAssetBundle {
+  projectId: number
+  assets: AssetItem[]
+  relations: AssetRelationItem[]
+}
+
+/** .wrenc (WR01) 解密后的明文结构，与原型一致 */
+export interface WrencBundle {
   project: string
-  minutes: number
-  count: number
+  entries: WrencEntry[]
+  /** [来源条目 id, 目标条目 id, 关系名称] */
+  relations: [number, number, string][]
 }
 
-export interface DayStat {
-  date: string
-  minutes: number
+export interface WrencEntry {
+  /** 仅在文档内部唯一 */
+  id: number
+  hardware?: boolean
+  icon?: number
+  title: string
+  type: string
+  fields: [string, string][]
 }
 
-export interface CompletedTodo {
+export interface WrencPreview {
+  filePath: string
+  needsPassword: false
+  bundle: WrencBundle
+}
+
+/** 当前密钥无法解密时返回 needsPassword，带上 filePath 与原密码重试 */
+export type WrencInspectResult =
+  | WrencPreview
+  | { filePath: string; needsPassword: true; bundle: null }
+
+export type WrencConflictAction = 'skip' | 'copy' | 'replace'
+
+export interface WrencImportResult {
+  added: number
+  replaced: number
+  skipped: number
+  relations: number
+}
+
+// ---------------------------------------------------------------- 工作报告
+
+export type ReportKind = 'weekly' | 'monthly'
+
+export interface WorkReportDoc {
+  kind: ReportKind
+  periodStart: string
+  periodEnd: string
+  title: string
+  recordCount: number
+  /** 汇总正文 */
+  autoText: string
+  /** 补充与计划，重新生成时保留 */
+  extraText: string
+  generated: boolean
+  /** 生成后底层记录已变更 */
+  stale: boolean
+  /** 尚未持久化时为 null */
+  updatedAt: string | null
+}
+
+// ---------------------------------------------------------------- 搜索与备份
+
+interface SearchHitBase {
+  id: number
+  title: string
+  snippet: string
+  projectId: number | null
+  projectName: string | null
+}
+
+export type GlobalSearchHit =
+  | (SearchHitBase & { kind: 'project' })
+  | (SearchHitBase & { kind: 'record'; date: string })
+  | (SearchHitBase & { kind: 'todo'; archived: boolean })
+  | (SearchHitBase & { kind: 'file' })
+  | (SearchHitBase & { kind: 'asset' })
+  | (SearchHitBase & { kind: 'report'; reportKind: ReportKind; periodStart: string })
+
+export type BackupTrigger = 'manual' | 'pre-restore' | 'pre-upgrade'
+
+export interface BackupEntry {
+  fileName: string
+  createdAt: string
+  trigger: BackupTrigger
+  projectCount: number
+  recordCount: number
+  /** 字节数 */
+  size: number
+}
+
+// ---------------------------------------------------------------- 快捷记录
+
+export interface QuickCaptureInput {
   content: string
-  doneDate: string
-  project: string | null
+  projectId?: number | null
+  /** projectId 为空时按名称匹配项目，不存在则新建 */
+  projectName?: string
+  kind?: string
+  progress?: number | null
 }
 
-export interface StatsReport {
-  start: string
-  end: string
-  totalMinutes: number
-  entryCount: number
-  untimedCount: number
-  projects: ProjectStat[]
-  days: DayStat[]
-  completed: CompletedTodo[]
-}
-
-export interface TimelineEntry extends DailyEntry {
-  date: string
-  attachments: { id: string; project: string; category: string; path: string; name: string; missing: boolean }[]
-}
+// ---------------------------------------------------------------- IPC 接口
 
 export interface WorkRecordApi {
-  timeline: {
-    read(project: string): Promise<TimelineEntry[]>
-    choose(project: string): Promise<DraftAttachment[]>
-    attachments(ids: string[]): Promise<TimelineEntry['attachments']>
-    drop(project: string, paths: string[]): Promise<DraftAttachment[]>
-    bind(project: string, category: string, path: string): Promise<string>
-    onChanged(callback: () => void): () => void
+  bootstrap: {
+    init(): Promise<BootstrapState>
   }
-  vault: {
-    get(): Promise<VaultInfo>
-    choose(): Promise<VaultInfo>
-    reveal(): Promise<void>
-  }
-  daily: {
-    read(date: string): Promise<DayDoc>
-    appendEntry(date: string, entry: EntryInput): Promise<DayDoc>
-    updateEntry(date: string, target: EntryTarget, entry: EntryInput): Promise<DayDoc>
-    removeEntry(date: string, target: EntryTarget): Promise<DayDoc>
-    readMonth(month: string): Promise<MonthFile>
-    saveMonth(month: string, raw: string): Promise<MonthFile>
-    tags(): Promise<string[]>
-  }
-  todo: {
-    read(): Promise<TodoDoc>
-    add(quadrant: Quadrant, input: TodoInput): Promise<TodoDoc>
-    update(target: TodoTarget, input: TodoInput): Promise<TodoDoc>
-    remove(target: TodoTarget): Promise<TodoDoc>
-    move(target: TodoTarget, quadrant: Quadrant): Promise<TodoDoc>
-    toggle(target: TodoTarget): Promise<TodoDoc>
-    archive(month: string): Promise<ArchiveItem[]>
-    restore(month: string, target: ArchiveTarget): Promise<ArchiveItem[]>
+  migration: {
+    detectLegacy(customPath?: string): Promise<LegacyDetection | null>
+    chooseLegacyDir(): Promise<string | null>
+    start(options: MigrationOptions): Promise<MigrationResult>
+    skip(): Promise<void>
+    onProgress(listener: (progress: MigrationProgress) => void): () => void
   }
   projects: {
-    list(): Promise<ProjectSummary[]>
-    create(
-      name: string,
-      preset: ProjectPresetKey,
-      categories?: string[]
-    ): Promise<ProjectDetail>
-    read(name: string): Promise<ProjectDetail>
-    addCategory(name: string, category: string): Promise<ProjectDetail>
-    setStatus(name: string, status: ProjectStatus): Promise<ProjectDetail>
-    reveal(name: string): Promise<void>
+    list(filter?: ProjectListFilter): Promise<ProjectSummary[]>
+    getOverview(projectId: number): Promise<ProjectOverview>
+    create(input: ProjectInput): Promise<ProjectSummary>
+    update(projectId: number, input: ProjectInput): Promise<ProjectSummary>
+    setStatus(projectId: number, status: ProjectStatus): Promise<ProjectSummary>
   }
-  weekly: {
-    preview(week: string): Promise<WeeklyPreview>
-    read(week: string): Promise<string | null>
-    generate(week: string): Promise<string>
-    save(week: string, raw: string): Promise<string>
-    export(week: string, text: string): Promise<boolean>
+  records: {
+    list(filter?: WorkRecordFilter): Promise<WorkRecordItem[]>
+    create(input: WorkRecordInput): Promise<WorkRecordItem>
+    update(recordId: number, input: WorkRecordInput): Promise<WorkRecordItem>
+    remove(recordId: number): Promise<void>
+    listLabels(): Promise<string[]>
+    addAttachments(recordId: number, paths: string[]): Promise<WorkRecordItem>
+  }
+  todos: {
+    listActive(): Promise<TodoItem[]>
+    listArchived(filter?: TodoArchiveFilter): Promise<PagedResult<TodoItem>>
+    listArchiveMonths(): Promise<string[]>
+    create(input: TodoInput): Promise<TodoItem>
+    update(todoId: number, input: TodoInput): Promise<TodoItem>
+    toggle(todoId: number, done: boolean): Promise<TodoItem>
+    moveQuadrant(todoId: number, quadrant: QuadrantIndex): Promise<TodoItem>
+    archive(todoId: number): Promise<TodoItem>
+    restore(todoId: number): Promise<TodoItem>
+    remove(todoId: number): Promise<void>
   }
   files: {
-    import(project: string, category: string, dir: string): Promise<ProjectDetail | null>
+    listTree(projectId: number): Promise<ProjectFileTree>
+    createFolder(projectId: number, parentId: number | null, name: string): Promise<FolderNode>
+    renameFolder(folderId: number, name: string): Promise<FolderNode>
+    deleteFolder(folderId: number): Promise<void>
+    chooseAndImport(projectId: number, folderId: number): Promise<ProjectFileItem[]>
+    /** strict：同名报冲突（默认）；attachment：同名自动追加编号 */
     importPaths(
-      project: string,
-      category: string,
-      dir: string,
-      paths: string[]
-    ): Promise<ProjectDetail>
-    open(project: string, category: string, path: string, expectedIdentity?: string): Promise<ProjectDetail>
-    reveal(project: string, category: string, path: string): Promise<void>
-    rename(
-      project: string,
-      category: string,
-      path: string,
-      newName: string
-    ): Promise<ProjectDetail>
-    renameFolder(
-      project: string,
-      category: string,
-      path: string,
-      newName: string
-    ): Promise<ProjectDetail>
-    moveMany(
-      project: string,
-      items: ProjectItemRef[],
-      toCategory: string,
-      toPath: string
-    ): Promise<ProjectDetail>
-    archiveMany(project: string, items: ProjectItemRef[]): Promise<ProjectDetail>
-    trashMany(project: string, items: ProjectItemRef[]): Promise<ProjectDetail>
-    transfer(
-      sourceProject: string,
-      items: ProjectItemRef[],
-      targetProject: string,
-      targetCategory: string,
-      targetPath: string,
-      mode: 'copy' | 'cut'
-    ): Promise<ProjectDetail>
-    updateMeta(
-      project: string,
-      refs: ProjectFileRef[],
-      patch: FileMetaPatch
-    ): Promise<ProjectDetail>
-    togglePinned(project: string, folder: ProjectFileRef): Promise<ProjectDetail>
-    listArchived(project: string): Promise<ArchiveEntry[]>
-    restoreArchived(project: string, id: string): Promise<ArchiveEntry[]>
-    trashArchived(project: string, id: string): Promise<ArchiveEntry[]>
-    openArchived(project: string, id: string, path: string): Promise<void>
-    revealArchived(project: string, id: string, path: string): Promise<void>
-    createFolder(
-      project: string,
-      category: string,
-      dir: string,
-      name: string
-    ): Promise<ProjectDetail>
+      projectId: number,
+      folderId: number,
+      paths: string[],
+      mode?: 'strict' | 'attachment'
+    ): Promise<ProjectFileItem[]>
+    chooseLocalPaths(): Promise<string[]>
+    renameFile(fileId: number, name: string): Promise<ProjectFileItem>
+    batchRename(fileIds: number[], prefix: string): Promise<ProjectFileItem[]>
+    moveFiles(fileIds: number[], targetFolderId: number): Promise<void>
+    deleteFiles(fileIds: number[]): Promise<void>
+    toggleFavorite(fileId: number): Promise<ProjectFileItem>
+    setTags(fileIds: number[], tags: string[], mode: 'replace' | 'append'): Promise<void>
+    listFileRecords(fileId: number): Promise<WorkRecordItem[]>
+    setFileRecords(fileId: number, recordIds: number[]): Promise<void>
+    open(fileId: number): Promise<void>
+    reveal(fileId: number): Promise<void>
+    /** 省略 projectId 时扫描全部项目 */
+    rescan(projectId?: number): Promise<void>
     pathOf(file: File): string
   }
-  backups: {
-    list(): Promise<BackupInfo[]>
-    create(): Promise<number>
-    restore(date: string): Promise<number>
+  catalog: {
+    listSubtypes(): Promise<AssetSubtypeItem[]>
+    saveSubtype(input: AssetSubtypeInput): Promise<AssetSubtypeItem>
+    deleteSubtype(id: number, replacementId: number): Promise<void>
+    listFileTags(): Promise<FileTagItem[]>
+    saveFileTag(id: number | null, name: string): Promise<FileTagItem>
+    deleteFileTag(id: number): Promise<void>
+  }
+  security: {
+    status(): Promise<SecurityStatus>
+    setup(password: string): Promise<SecurityStatus>
+    unlock(password: string): Promise<boolean>
+    lock(): Promise<void>
+    changePassword(currentPassword: string, nextPassword: string): Promise<void>
+    touchActivity(): Promise<void>
+    copySecret(text: string): Promise<{ expirySeconds: number }>
+    onLocked(listener: () => void): () => void
+  }
+  assets: {
+    listByProject(projectId: number): Promise<ProjectAssetBundle>
+    save(projectId: number, input: AssetInput): Promise<AssetItem>
+    remove(assetId: number): Promise<void>
+    moveNodes(moves: { id: number; x: number; y: number }[]): Promise<void>
+    saveRelation(projectId: number, input: AssetRelationInput): Promise<AssetRelationItem>
+    removeRelation(relationId: number): Promise<void>
+    exportWrenc(projectId: number, assetIds: number[]): Promise<{ savedPath: string | null }>
+    /** 省略 filePath 时弹出文件选择框 */
+    inspectWrenc(filePath?: string, password?: string): Promise<WrencInspectResult | null>
+    /** actions 以 WrencEntry.id 为键，仅同名条目需要提供 */
+    importWrenc(
+      projectId: number,
+      bundle: WrencBundle,
+      actions: Record<number, WrencConflictAction>
+    ): Promise<WrencImportResult>
+  }
+  reports: {
+    get(kind: ReportKind, anchorDate: string): Promise<WorkReportDoc>
+    generate(kind: ReportKind, anchorDate: string): Promise<WorkReportDoc>
+    saveDraft(
+      kind: ReportKind,
+      periodStart: string,
+      autoText: string,
+      extraText: string
+    ): Promise<WorkReportDoc>
+    exportMarkdown(title: string, defaultFileName: string, content: string): Promise<boolean>
+    /** 指定月份内有工作记录的日期 */
+    activeDates(month: string): Promise<string[]>
   }
   search: {
-    query(text: string, limit?: number): Promise<SearchHit[]>
+    query(keyword: string): Promise<GlobalSearchHit[]>
+  }
+  backups: {
+    list(): Promise<BackupEntry[]>
+    create(): Promise<BackupEntry>
+    restore(fileName: string): Promise<{ restoredRecords: number }>
   }
   settings: {
     get(): Promise<AppSettings>
-    setTheme(theme: 'light' | 'dark'): Promise<AppSettings>
-    setSecretClearSeconds(seconds: number): Promise<AppSettings>
-    setLaunchAtLogin(enabled: boolean): Promise<AppSettings>
-    setBackupReminder(enabled: boolean, time: string): Promise<AppSettings>
-    setUpdatePreference(enabled: boolean, source: UpdateSource): Promise<AppSettings>
-    setUiLayout(patch: Partial<UiLayout>): Promise<AppSettings>
+    update(patch: Partial<AppSettings>): Promise<AppSettings>
+    chooseFileRoot(): Promise<string | null>
+    changeFileRoot(newRoot: string, mode: 'switch-only' | 'move-files'): Promise<AppSettings>
+    openDbFolder(): Promise<void>
+    openFileRoot(): Promise<void>
   }
   update: {
     bootstrap(): Promise<UpdateBootstrap>
@@ -343,33 +620,13 @@ export interface WorkRecordApi {
   shortcut: {
     createStartMenu(): Promise<string>
   }
-  clipboard: {
-    write(text: string): Promise<void>
-  }
   capture: {
-    submit(text: string): Promise<void>
+    submit(input: QuickCaptureInput): Promise<WorkRecordItem>
     close(): Promise<void>
     resize(height: number): Promise<void>
     onReset(listener: () => void): () => void
   }
   events: {
     onDataChanged(listener: () => void): () => void
-  }
-  security: {
-    status(): Promise<SecurityStatus>
-    setup(password: string): Promise<SecurityStatus>
-    unlock(password: string): Promise<SecurityStatus>
-    lock(): Promise<SecurityStatus>
-  }
-  assets: {
-    graph(project: string): Promise<AssetGraph>
-    change(project: string, change: GraphChange): Promise<AssetGraph>
-    list(project: string): Promise<Asset[]>
-    save(project: string, asset: Asset): Promise<Asset[]>
-    remove(project: string, id: string): Promise<Asset[]>
-    copy(text: string): Promise<void>
-  }
-  stats: {
-    range(start: string, end: string): Promise<StatsReport>
   }
 }
