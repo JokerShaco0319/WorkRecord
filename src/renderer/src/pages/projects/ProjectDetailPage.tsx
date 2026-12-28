@@ -3,6 +3,7 @@ import type { ProjectOverview } from '@shared/api'
 import { PROJECT_STATUS_LABELS } from '@shared/icons'
 import { PageHeader } from '../../components/AppShell'
 import { errorMessage, useAppActions, type ProjectTab } from '../../navigation'
+import ProjectAssetsTab from './ProjectAssetsTab'
 import ProjectFilesTab from './ProjectFilesTab'
 import ProjectOverviewTab from './ProjectOverviewTab'
 import ProjectRecordsTab from './ProjectRecordsTab'
@@ -18,10 +19,13 @@ const TABS: readonly { tab: ProjectTab; label: string }[] = [
 
 export default function ProjectDetailPage({
   projectId,
-  tab
+  tab,
+  focusRequest
 }: {
   projectId: number
   tab: ProjectTab
+  /** 全局搜索跳转携带的资产定位信息 */
+  focusRequest?: { assetId?: number }
 }) {
   const { dataVersion, navigate } = useAppActions()
   const [overview, setOverview] = useState<ProjectOverview | null>(null)
@@ -71,11 +75,7 @@ export default function ProjectDetailPage({
       case 'records':
         return <ProjectRecordsTab project={project} />
       case 'assets':
-        return (
-          <section className="card">
-            <p className="hint">资产管理将在 Task 11 接入</p>
-          </section>
-        )
+        return <ProjectAssetsTab projectId={project.id} focusRequest={focusRequest} />
       case 'files':
         return <ProjectFilesTab projectId={project.id} />
       case 'settings':

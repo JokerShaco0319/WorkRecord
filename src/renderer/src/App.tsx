@@ -358,7 +358,12 @@ function Page({
       return <ProjectsPage />
     case 'project-detail':
       return (
-        <ProjectDetailPage key={route.projectId} projectId={route.projectId} tab={route.tab} />
+        <ProjectDetailPage
+          key={route.projectId}
+          projectId={route.projectId}
+          tab={route.tab}
+          focusRequest={route}
+        />
       )
     case 'reports':
       return <Placeholder title="工作报告">周报与月报</Placeholder>
