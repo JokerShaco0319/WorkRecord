@@ -26,17 +26,31 @@ const RESULT_ITEMS: [keyof Omit<MigrationResult, 'warnings'>, string][] = [
   ['relations', '资产关系']
 ]
 
+/** Windows 路径比较：忽略大小写、分隔符方向与末尾分隔符 */
+function samePath(a: string, b: string): boolean {
+  const normalize = (path: string): string =>
+    path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+  return normalize(a) === normalize(b)
+}
+
 interface Props {
   /** 启动时检测到的旧库；手动导入时为 null，由用户选择目录 */
   detection: LegacyDetection | null
   manual: boolean
+  /** 已配置的实体文件目录；手动导入时默认沿用，避免现有文件失联 */
+  currentFileRoot?: string | null
   onFinished: (outcome: 'migrated' | 'skipped' | 'cancelled') => void
 }
 
-export default function MigrationWizardModal({ detection: initial, manual, onFinished }: Props) {
+export default function MigrationWizardModal({
+  detection: initial,
+  manual,
+  currentFileRoot,
+  onFinished
+}: Props) {
   const [detection, setDetection] = useState(initial)
   const [fileMode, setFileMode] = useState<'copy' | 'reuse'>('copy')
-  const [copyRoot, setCopyRoot] = useState('')
+  const [copyRoot, setCopyRoot] = useState(currentFileRoot ?? '')
   const [skipAssets, setSkipAssets] = useState(false)
   const [legacyPassword, setLegacyPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -58,6 +72,9 @@ export default function MigrationWizardModal({ detection: initial, manual, onFin
       .catch(() => {})
   }, [])
 
+  const reuseBlocked = Boolean(
+    currentFileRoot && detection && !samePath(currentFileRoot, detection.projectsDir)
+  )
   const needsPassword = Boolean(detection?.hasEncryptedAssets) && !skipAssets
   const needsNewPassword =
     needsPassword &&
@@ -72,7 +89,10 @@ export default function MigrationWizardModal({ detection: initial, manual, onFin
       const found = await window.api.migration.detectLegacy(path)
       if (!found) throw new Error('所选目录不是旧版 WorkRecord 工作库')
       setDetection(found)
-      setFileMode('copy')
+      // 当前目录就是旧库 projects/ 时只能复用（复制会与旧库嵌套）
+      const reuseCurrent =
+        currentFileRoot && found.projectCount > 0 && samePath(currentFileRoot, found.projectsDir)
+      setFileMode(reuseCurrent ? 'reuse' : 'copy')
       setSkipAssets(false)
     })
   }
@@ -276,13 +296,18 @@ export default function MigrationWizardModal({ detection: initial, manual, onFin
                 type="radio"
                 name="fileMode"
                 className="mt-1.5"
-                disabled={detection.projectCount === 0}
+                disabled={detection.projectCount === 0 || reuseBlocked}
                 checked={fileMode === 'reuse'}
                 onChange={() => setFileMode('reuse')}
               />
               <span className="min-w-0">
                 直接复用旧库 projects/ 作为文件目录
                 <small className="hint block">不复制文件，新版之后的文件操作会作用在该目录</small>
+                {reuseBlocked && (
+                  <small className="hint block">
+                    当前已配置其他文件目录，需复制到当前目录以保留现有文件
+                  </small>
+                )}
                 {fileMode === 'reuse' && <small className="block">{detection.projectsDir}</small>}
               </span>
             </label>

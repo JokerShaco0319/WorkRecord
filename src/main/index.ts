@@ -121,7 +121,12 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    // 只把网页链接交给系统，拒绝 file: 等其他协议
+    try {
+      if (/^https?:$/.test(new URL(url).protocol)) void shell.openExternal(url)
+    } catch {
+      // 无法解析的地址直接忽略
+    }
     return { action: 'deny' }
   })
 

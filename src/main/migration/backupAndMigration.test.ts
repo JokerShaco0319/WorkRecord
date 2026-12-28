@@ -15,7 +15,7 @@ import { RecordsRepo } from '../db/repos/recordsRepo'
 import { ReportsRepo } from '../db/repos/reportsRepo'
 import { SettingsRepo } from '../db/repos/settingsRepo'
 import { TodosRepo } from '../db/repos/todosRepo'
-import { scanProjectUnlocked } from '../files/fileSync'
+import { scanProjectUnlocked, withFileLock } from '../files/fileSync'
 import { SecuritySession } from '../security/session'
 import { LegacyImporter } from './legacyImporter'
 
@@ -90,6 +90,26 @@ describe('BackupsRepo', () => {
 
     await repo.restore(listed[0].fileName)
     expect(contents()).toHaveLength(2)
+  })
+
+  it('恢复前快照在文件锁内生成，包含排队任务的写入', async () => {
+    const calls: string[] = []
+    const repo = new BackupsRepo(dbm, backupsDir(), {
+      onBeforeClose: () => calls.push('before')
+    })
+    addRecord('一')
+    const entry = repo.create()
+    const pending = withFileLock(dbm, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      addRecord('排队写入')
+      calls.push('task')
+    })
+
+    await repo.restore(entry.fileName)
+    await pending
+
+    expect(calls).toEqual(['task', 'before'])
+    expect(repo.list().find((b) => b.trigger === 'pre-restore')!.recordCount).toBe(2)
   })
 
   it('同一秒内追加序号，超过保留数量删除最旧但不删待恢复目标', async () => {
@@ -525,6 +545,35 @@ describe('LegacyImporter', () => {
     await expect(new LegacyImporter(dbm, security).migrate(options(vault))).resolves.toMatchObject({
       files: 3
     })
+  })
+
+  it('已有托管文件时只能导入到当前文件目录', async () => {
+    const { vault } = await buildLegacyVault()
+    const current = join(root, 'current-files')
+    await put(join(current, '现有项目', '资料', '现有.txt'), '现有内容')
+    const settings = new SettingsRepo(dbm)
+    settings.set('fileRoot', current)
+    const { id } = new ProjectsRepo(dbm).create({ name: '现有项目' })
+    await scanProjectUnlocked(dbm, id)
+    expect(count('project_files')).toBe(1)
+
+    const importer = new LegacyImporter(dbm, session())
+    const message = '当前工作库已有托管文件'
+    await expect(importer.migrate(options(vault))).rejects.toThrow(message)
+    await expect(
+      importer.migrate(options(vault, { fileMode: 'reuse', fileRoot: join(vault, 'projects') }))
+    ).rejects.toThrow(message)
+    expect(count('project_files')).toBe(1)
+    expect(settings.getAll().fileRoot).toBe(current)
+    expect(existsSync(join(root, 'files'))).toBe(false)
+
+    // Windows 路径不区分大小写
+    const sameRoot = process.platform === 'win32' ? current.toUpperCase() : current
+    await expect(
+      importer.migrate(options(vault, { fileRoot: sameRoot }))
+    ).resolves.toMatchObject({ files: 3 })
+    await scanProjectUnlocked(dbm, id)
+    expect(new FilesRepo(dbm).listFiles(id).map((f) => f.missing)).toEqual([false])
   })
 
   it('拒绝会写入旧库的目标目录', async () => {

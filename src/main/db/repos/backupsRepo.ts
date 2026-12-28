@@ -106,12 +106,15 @@ export class BackupsRepo {
     if (!existsSync(source)) throw new Error('备份文件不存在')
     if (!inspect(source)) throw new Error('备份文件已损坏，无法恢复')
 
-    // 清理超额备份时不能删掉正要恢复的目标
-    const safety = this.snapshot('pre-restore', fileName)
-    this.options.onBeforeClose?.()
     let restoredRecords = 0
+    let closing = false
     try {
       await withFileLock(this.dbManager, async () => {
+        // 安全快照与替换须同处锁内，避免两者之间插入写入或解锁
+        // 清理超额备份时不能删掉正要恢复的目标
+        const safety = this.snapshot('pre-restore', fileName)
+        closing = true
+        this.options.onBeforeClose?.()
         this.dbManager.close()
         try {
           this.replaceDatabase(source)
@@ -127,7 +130,7 @@ export class BackupsRepo {
     } finally {
       if (!this.dbManager.isOpen()) this.dbManager.reopen()
       // 须在文件锁之外调用，回调中的目录扫描同样需要该锁
-      await this.options.onAfterRestore?.()
+      if (closing) await this.options.onAfterRestore?.()
     }
     return { restoredRecords }
   }

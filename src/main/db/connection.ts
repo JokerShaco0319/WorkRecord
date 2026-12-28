@@ -73,9 +73,13 @@ export class DbManager {
       db.exec(nested ? `RELEASE SAVEPOINT ${savepoint}` : 'COMMIT')
       return result
     } catch (err) {
-      db.exec(
-        nested ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK'
-      )
+      try {
+        db.exec(
+          nested ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK'
+        )
+      } catch {
+        // 忽略回滚的二次错误，保留原始异常
+      }
       throw err
     } finally {
       this.txDepth = depth

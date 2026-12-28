@@ -72,6 +72,8 @@ export default function FilePickerModal({
       const paths = await window.api.files.chooseLocalPaths()
       if (paths.length === 0) return
       onPickPaths(paths)
+      // 已勾选的项目文件一并带回
+      if (selected.size > 0) onPickFiles([...selected].map(([id, name]) => ({ id, name })))
       onClose()
     } catch (cause) {
       toast.error(cause)

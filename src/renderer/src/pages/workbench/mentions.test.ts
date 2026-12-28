@@ -67,6 +67,11 @@ describe('applySuggestion', () => {
   it('复用已有的 ]] 与空格', () => {
     expect(apply('[[al]] 联调', 'alpha', 4)).toEqual({ value: '[[alpha]] 联调', caret: 10 })
   })
+
+  it('换行前补全时插入空格，光标停在当前行', () => {
+    expect(apply('@al\n第二行', 'alpha', 3)).toEqual({ value: '@alpha \n第二行', caret: 7 })
+    expect(apply('#联\n第二行', '联调', 2)).toEqual({ value: '#联调 \n第二行', caret: 4 })
+  })
 })
 
 describe('parseProjectMentions', () => {

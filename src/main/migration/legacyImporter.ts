@@ -346,6 +346,15 @@ export class LegacyImporter {
     } else {
       throw new Error('文件迁移方式无效')
     }
+    // 已托管文件按 <fileRoot>/<项目名> 定位，切换根目录会使它们失联
+    const current = this.settings.getAll().fileRoot
+    if (
+      current &&
+      relative(realPath(current), target) !== '' &&
+      this.dbManager.db.prepare('SELECT 1 FROM project_files LIMIT 1').get()
+    ) {
+      throw new Error('当前工作库已有托管文件，请将旧库文件导入到当前实体文件目录，以免现有文件失联')
+    }
     return fileRoot
   }
 

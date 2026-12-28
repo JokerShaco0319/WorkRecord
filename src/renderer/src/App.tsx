@@ -269,6 +269,7 @@ function Root() {
         <MigrationWizardModal
           detection={null}
           manual
+          currentFileRoot={actions.settings.fileRoot}
           onFinished={(outcome) => void finishMigration(outcome)}
         />
       )}

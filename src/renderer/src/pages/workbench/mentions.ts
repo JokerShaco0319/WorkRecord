@@ -91,7 +91,8 @@ export function applySuggestion(
 
   let rest = value.slice(suggestion.end)
   if (suggestion.trigger === '[[' && rest.startsWith(']]')) rest = rest.slice(2)
-  const spacer = /^\s/.test(rest) ? '' : ' '
+  // 换行不算空格：否则光标会跳到下一行
+  const spacer = /^[^\S\r\n]/.test(rest) ? '' : ' '
 
   return {
     value: value.slice(0, suggestion.start) + token + spacer + rest,
