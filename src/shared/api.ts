@@ -16,6 +16,8 @@ export interface MonthFile {
   raw: string
 }
 
+export interface DraftAttachment { id: string; category: string; path: string }
+
 export interface ProjectFileInfo {
   category: string
   /** 相对分类目录的路径，使用 / 分隔，例如「草图/a.png」 */
@@ -107,11 +109,12 @@ export interface WeeklyPreview {
 }
 
 export type SearchHit =
-  | { kind: 'entry'; date: string; time: string | null; project: string | null; content: string }
-  | { kind: 'todo'; quadrant: Quadrant; content: string; done: boolean }
-  | { kind: 'weekly'; week: string; text: string }
+  | { kind: 'entry'; id?: string; line: number; raw: string; date: string; time: string | null; project: string | null; content: string }
+  | { kind: 'todo'; line: number; raw: string; quadrant: Quadrant; content: string; done: boolean }
+  | { kind: 'weekly'; line: number; week: string; text: string }
   | {
       kind: 'project-file'
+      identity: string
       project: string
       category: string
       name: string
@@ -155,6 +158,7 @@ export interface AssetField {
 }
 
 export interface Asset {
+  icon?: string
   id: string
   title: string
   fields: AssetField[]
@@ -203,7 +207,9 @@ export interface TimelineEntry extends DailyEntry {
 export interface WorkRecordApi {
   timeline: {
     read(project: string): Promise<TimelineEntry[]>
-    drop(project: string, paths: string[]): Promise<string[]>
+    choose(project: string): Promise<DraftAttachment[]>
+    attachments(ids: string[]): Promise<TimelineEntry['attachments']>
+    drop(project: string, paths: string[]): Promise<DraftAttachment[]>
     bind(project: string, category: string, path: string): Promise<string>
     onChanged(callback: () => void): () => void
   }
@@ -258,7 +264,7 @@ export interface WorkRecordApi {
       dir: string,
       paths: string[]
     ): Promise<ProjectDetail>
-    open(project: string, category: string, path: string): Promise<ProjectDetail>
+    open(project: string, category: string, path: string, expectedIdentity?: string): Promise<ProjectDetail>
     reveal(project: string, category: string, path: string): Promise<void>
     rename(
       project: string,

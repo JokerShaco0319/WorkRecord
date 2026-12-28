@@ -54,7 +54,7 @@ export default function App() {
       ) : vault.path ? (
         <LayoutProvider>
           <FileClipboardProvider>
-            <Workspace vault={vault} theme={theme} onToggleTheme={() => void toggleTheme()} />
+            <Workspace key={vault.path} vault={vault} theme={theme} onToggleTheme={() => void toggleTheme()} />
           </FileClipboardProvider>
         </LayoutProvider>
       ) : (

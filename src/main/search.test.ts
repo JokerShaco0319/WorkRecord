@@ -126,6 +126,7 @@ describe('searchVault', () => {
       kind: 'project-file',
       project: '项目A',
       category: '资料',
+      identity: expect.any(String),
       name: '接口文档.pdf',
       path: '接口文档.pdf',
       match: 'name',

@@ -5,6 +5,8 @@ import type { UpdateProgress } from '@shared/update'
 const api: WorkRecordApi = {
   timeline: {
     read: project => ipcRenderer.invoke('timeline:read', project),
+    choose: project => ipcRenderer.invoke('timeline:choose', project),
+    attachments: ids => ipcRenderer.invoke('timeline:attachments', ids),
     drop: (project, paths) => ipcRenderer.invoke('timeline:drop', project, paths),
     bind: (project, category, path) => ipcRenderer.invoke('timeline:bind', project, category, path),
     onChanged: callback => {
@@ -58,7 +60,7 @@ const api: WorkRecordApi = {
     import: (project, category, dir) => ipcRenderer.invoke('files:import', project, category, dir),
     importPaths: (project, category, dir, paths) =>
       ipcRenderer.invoke('files:import-paths', project, category, dir, paths),
-    open: (project, category, path) => ipcRenderer.invoke('files:open', project, category, path),
+    open: (project, category, path, identity) => ipcRenderer.invoke('files:open', project, category, path, identity),
     reveal: (project, category, path) =>
       ipcRenderer.invoke('files:reveal', project, category, path),
     rename: (project, category, path, newName) =>

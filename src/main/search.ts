@@ -46,12 +46,14 @@ export async function searchVault(
   if (!needle) return []
 
   index.setVault(vaultPath)
+  await index.flushChanges()
 
   const hits = await index.entries(needle, limit)
 
   for (const hit of await index.search(needle)) {
     hits.push({
       kind: 'project-file',
+      identity: hit.identity,
       project: hit.project,
       category: hit.category,
       name: hit.name,

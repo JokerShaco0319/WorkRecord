@@ -182,15 +182,21 @@ export class FileIndex {
         if (rel && !relevant(rel)) return
         for (const path of rel ? [rel] : ['daily','projects','weekly','todo.md']) this.dirty.add(path)
         if (!this.timer) this.timer = setTimeout(() => {
-          this.timer = undefined
-          const paths = [...this.dirty]
-          this.dirty.clear()
-          void this.enqueue(() => this.sync(paths)).catch(console.error)
+          void this.flushChanges().catch(console.error)
         }, 80)
       })
       this.watcher.on('error', () => { this.watcher?.close(); this.watcher = undefined })
       this.watcher.unref()
     } catch { this.watcher = undefined }
+  }
+
+  async flushChanges() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    if (!this.dirty.size) return
+    const paths = [...this.dirty]
+    this.dirty.clear()
+    await this.enqueue(() => this.sync(paths))
   }
 
   refresh() {
@@ -241,7 +247,7 @@ export class FileIndex {
         const note = rel === 'todo.md' || /^weekly\/(?:[^/]+\/)*\d{4}-W\d{2}\.md$/.test(rel)
         if (!info.isFile() || (!daily && !note && !(rel.startsWith('projects/') && rel.split('/').length >= 4))) return
         const identity = `${info.dev}:${info.ino}:${info.birthtimeNs}`
-        const stamp = `${identity}:${info.size}:${info.mtimeNs}`
+        const stamp = `${note ? 'search-lines-v1:' : ''}${identity}:${info.size}:${info.mtimeNs}`
         const previous = old.get(rel)
         old.delete(rel)
         if (previous === stamp) return
@@ -282,16 +288,16 @@ export class FileIndex {
         put.run(f.rel,f.identity,f.stamp,f.body,basename(f.rel).toLowerCase(),f.body.toLowerCase())
         if (f.rel === 'todo.md') {
           deleteNotes.run(f.rel)
-          for (const { content, quadrant, done } of parseTodo(f.body).items) {
-            putNote.run(f.rel, 'todo', content.toLowerCase(), JSON.stringify({ kind: 'todo', content, quadrant, done }))
+          for (const { content, quadrant, done, line, raw } of parseTodo(f.body).items) {
+            putNote.run(f.rel, 'todo', content.toLowerCase(), JSON.stringify({ kind: 'todo', content, quadrant, done, line, raw }))
           }
         } else if (f.rel.startsWith('weekly/')) {
           deleteNotes.run(f.rel)
           const week = basename(f.rel, '.md')
-          for (const line of f.body.split('\n')) {
+          for (const [index, line] of f.body.split('\n').entries()) {
             const text = line.replace(/^#{1,6}\s*/, '').trim()
             if (text && !text.startsWith('---') && !/^(week|range):/.test(text))
-              putNote.run(f.rel, 'weekly', text.toLowerCase(), JSON.stringify({ kind: 'weekly', week, text }))
+              putNote.run(f.rel, 'weekly', text.toLowerCase(), JSON.stringify({ kind: 'weekly', week, text, line: index }))
           }
         }
         if (!f.rel.startsWith('daily/')) continue
@@ -349,13 +355,19 @@ export class FileIndex {
     })
   }
 
-  async timeline(project: string): Promise<TimelineEntry[]> {
+  async attachments(ids?: string[]): Promise<TimelineEntry['attachments']> {
     await this.queue
     const db = this.db!
     const exists = db.prepare('SELECT 1 FROM files WHERE rel=? AND identity=?')
-    const refs = new Map(this.bindings.map(binding => [binding.id, {
+    const wanted = ids && new Set(ids)
+    return this.bindings.filter(b => !wanted || wanted.has(b.id)).map(binding => ({
       id: binding.id, ...fileRef(binding.rel), missing: !exists.get(binding.rel, binding.identity)
-    }]))
+    }))
+  }
+
+  async timeline(project: string): Promise<TimelineEntry[]> {
+    const refs = new Map((await this.attachments()).map(a => [a.id, a]))
+    const db = this.db!
     const localIds = [...refs.values()].filter(ref => ref.project === project).map(ref => ref.id)
     const rows = db.prepare(`
       SELECT date,payload FROM records
@@ -377,7 +389,7 @@ export class FileIndex {
     await this.queue
     const entries: SearchHit[] = this.db!.prepare('SELECT date,payload FROM records WHERE instr(words,?) ORDER BY date DESC LIMIT ?').all(needle,limit).map(row => {
       const e = JSON.parse(String(row.payload))
-      return {kind:'entry',date:String(row.date),project:e.project,time:e.time,content:e.content}
+      return {kind:'entry',line:e.line,raw:e.raw,id:e.id,date:String(row.date),project:e.project,time:e.time,content:e.content}
     })
     for (const kind of ['todo', 'weekly']) {
       const remaining = limit - entries.length
@@ -392,15 +404,15 @@ export class FileIndex {
   async search(needle: string) {
     await this.queue
     const db = this.db!
-    const name = db.prepare("SELECT rel FROM files WHERE rel GLOB 'projects/*' AND instr(nameLower,?) ORDER BY rel LIMIT ?")
-    const content = db.prepare("SELECT rel,body FROM files WHERE rel GLOB 'projects/*' AND NOT instr(nameLower,?) AND instr(bodyLower,?) ORDER BY rel LIMIT ?")
+    const name = db.prepare("SELECT rel,identity FROM files WHERE rel GLOB 'projects/*' AND instr(nameLower,?) ORDER BY rel LIMIT ?")
+    const content = db.prepare("SELECT rel,identity,body FROM files WHERE rel GLOB 'projects/*' AND NOT instr(nameLower,?) AND instr(bodyLower,?) ORDER BY rel LIMIT ?")
     const lower = needle.toLowerCase()
     return [
-      ...name.all(lower,MAX_NAME_HITS).map(row => ({...fileRef(String(row.rel)),match:'name' as const,snippet:undefined})),
+      ...name.all(lower,MAX_NAME_HITS).map(row => ({...fileRef(String(row.rel)),identity:String(row.identity),match:'name' as const,snippet:undefined})),
       ...content.all(lower,lower,MAX_CONTENT_HITS).map(row => {
         const body = String(row.body)
         const at = body.toLowerCase().indexOf(lower)
-        return {...fileRef(String(row.rel)),match:'content' as const,snippet:body.slice(Math.max(0,at-30),at+lower.length+70).replace(/\s+/g,' ')}
+        return {...fileRef(String(row.rel)),identity:String(row.identity),match:'content' as const,snippet:body.slice(Math.max(0,at-30),at+lower.length+70).replace(/\s+/g,' ')}
       })
     ]
   }

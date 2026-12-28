@@ -1,11 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SearchHit } from '@shared/api'
 import { QUADRANTS } from '@shared/md/todo'
 import { SearchIcon } from './icons'
 
+import { resultKey } from '../searchNavigation'
+
+export interface SearchSession {
+  query: string
+  selected: string | null
+  scroll: number
+}
 interface Props {
+  session: SearchSession
   onClose: () => void
-  onOpen: (hit: SearchHit) => void
+  onOpen: (hit: SearchHit) => Promise<void>
 }
 
 function describe(hit: SearchHit): { title: string; meta: string } {
@@ -33,49 +41,74 @@ function describe(hit: SearchHit): { title: string; meta: string } {
   }
 }
 
-export default function SearchOverlay({ onClose, onOpen }: Props) {
+export default function SearchOverlay({ session, onClose, onOpen }: Props) {
   const [revision, setRevision] = useState(0)
   useEffect(() => window.api.timeline.onChanged(() => setRevision(n => n + 1)), [])
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(session.query)
   const [hits, setHits] = useState<SearchHit[]>([])
-  const [active, setActive] = useState(0)
-  const [loading, setLoading] = useState(false)
+  const [selected, setSelected] = useState(session.selected)
+  const [loading, setLoading] = useState(Boolean(session.query.trim()))
+  const [error, setError] = useState('')
+  const list = useRef<HTMLUListElement>(null)
+  const restoring = useRef(true)
+  const activation = useRef(0)
+  const active = hits.findIndex(hit => resultKey(hit) === selected)
 
+  function select(key: string | null) {
+    session.selected = key
+    setSelected(key)
+  }
+
+  useEffect(() => () => { activation.current++ }, [])
   useEffect(() => {
     const text = query.trim()
-    if (!text) {
-      setHits([])
-      setLoading(false)
-      return
-    }
-
+    if (!text) { setLoading(false); return }
     let cancelled = false
     setLoading(true)
-    const timer = window.setTimeout(() => {
-      window.api.search
-        .query(text, 60)
-        .then((next) => {
-          if (cancelled) return
-          setHits(next)
-          setActive(0)
-        })
-        .catch(() => {
-          if (!cancelled) setHits([])
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
-    }, 180)
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await window.api.search.query(text, 60)
+        if (cancelled) return
+        setHits(next)
+        setError('')
+        if (session.selected === null && next.length) select(resultKey(next[0]))
+      } catch {
+        if (!cancelled) setError('搜索失败，请重试')
+      } finally { if (!cancelled) setLoading(false) }
+    }, 120)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [query, revision, session])
 
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
+  useLayoutEffect(() => {
+    if (!loading && restoring.current && list.current) {
+      list.current.scrollTop = session.scroll
+      restoring.current = false
     }
-  }, [query, revision])
+  }, [loading, hits, session])
 
-  useEffect(() => {
-    if (active >= hits.length) setActive(0)
-  }, [hits, active])
+  function navigate(index: number) {
+    const hit = hits[index]
+    if (!hit) return
+    select(resultKey(hit))
+    list.current?.children[index]?.scrollIntoView({ block:'nearest' })
+  }
+
+  async function open(hit: SearchHit) {
+    const key = resultKey(hit)
+    select(key)
+    const ticket = ++activation.current
+    try {
+      const latest = await window.api.search.query(query.trim(), 60)
+      if (activation.current !== ticket || session.selected !== key) return
+      setHits(latest)
+      const matches = latest.filter(item => resultKey(item) === key)
+      if (matches.length !== 1) {
+        setError('该结果已变化，请重新选择')
+        return
+      }
+      await onOpen(matches[0])
+    } catch { if (activation.current === ticket) setError('无法打开搜索结果，请重试') }
+  }
 
   return (
     <div
@@ -92,23 +125,33 @@ export default function SearchOverlay({ onClose, onOpen }: Props) {
           <input
             autoFocus
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={event => {
+              activation.current++
+              session.query = event.target.value
+              session.scroll = 0
+              select(null)
+              setHits([])
+              setError('')
+              setQuery(session.query)
+              if (list.current) list.current.scrollTop = 0
+            }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 onClose()
               }
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
-                setActive((current) => Math.min(current + 1, Math.max(hits.length - 1, 0)))
+                navigate(Math.min(active + 1, hits.length - 1))
               }
               if (event.key === 'ArrowUp') {
                 event.preventDefault()
-                setActive((current) => Math.max(current - 1, 0))
+                navigate(Math.max(active - 1, 0))
               }
               if (event.key === 'Enter' && hits[active]) {
                 event.preventDefault()
-                onOpen(hits[active])
+                void open(hits[active])
               }
             }}
             placeholder="搜索记录、待办、周报与项目文件…"
@@ -116,15 +159,16 @@ export default function SearchOverlay({ onClose, onOpen }: Props) {
           />
         </div>
 
-        <ul className="max-h-[52vh] overflow-y-auto py-1">
+        <ul ref={list} onScroll={e => { if (!restoring.current) session.scroll = e.currentTarget.scrollTop }} className="max-h-[52vh] overflow-y-auto py-1">
           {hits.map((hit, index) => {
             const { title, meta } = describe(hit)
             return (
-              <li key={`${hit.kind}-${index}`}>
+              <li key={JSON.stringify([resultKey(hit),hit.kind === "project-file" ? hit.path : null])}>
                 <button
                   type="button"
-                  onMouseEnter={() => setActive(index)}
-                  onClick={() => onOpen(hit)}
+                  aria-current={index === active || undefined}
+                  onPointerMove={() => { if (index !== active) select(resultKey(hit)) }}
+                  onClick={() => void open(hit)}
                   className={`flex w-full items-start gap-3 px-4 py-2 text-left transition-colors ${
                     index === active ? 'bg-paper' : ''
                   }`}
@@ -156,6 +200,8 @@ export default function SearchOverlay({ onClose, onOpen }: Props) {
           )}
         </ul>
 
+        {(error || (!loading && selected && active < 0)) &&
+          <p role="status" className="px-4 py-2 text-xs text-muted">{error || '原选中结果已移出搜索结果，请重新选择'}</p>}
         <div className="border-t border-line px-4 py-2 text-[10px] text-muted/60">
           ↑↓ 选择 · Enter 打开 · Esc 关闭
         </div>

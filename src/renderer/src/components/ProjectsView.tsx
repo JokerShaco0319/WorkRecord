@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProjectSummary } from '@shared/api'
 import {
   PROJECT_PRESETS,
   categoriesForPreset,
   type ProjectPresetKey
 } from '@shared/md/project'
+import type { ProjectSession } from '../projectSession'
 import ProjectDetail from './ProjectDetail'
 
 const PALETTE = ['#2f6b5f', '#4f6a8a', '#8a6a4a', '#7a5c7e', '#4f7a52']
@@ -27,15 +28,22 @@ function formatUpdated(iso: string): string {
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日`
 }
 
-export default function ProjectsView() {
+export default function ProjectsView({ session }: { session: ProjectSession }) {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(session.selected)
   const [creating, setCreating] = useState(false)
-  const [filter, setFilter] = useState<'active' | 'archived' | 'all'>('active')
+  const [filter, setFilter] = useState<'active' | 'archived' | 'all'>(session.filter)
   const [name, setName] = useState('')
   const [preset, setPreset] = useState<ProjectPresetKey>('developer')
   const [customCategories, setCustomCategories] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    session.selected = selected
+    session.filter = filter
+    if (list.current && projects) list.current.scrollTop = session.listScroll
+  }, [session, selected, filter, projects])
 
   function resetCreate(): void {
     setCreating(false)
@@ -87,7 +95,7 @@ export default function ProjectsView() {
   if (selected) {
     return (
       <ProjectDetail
-        name={selected}
+        key={selected} name={selected} visit={session.visit(selected)}
         onBack={() => {
           setSelected(null)
           void refresh()
@@ -252,17 +260,18 @@ export default function ProjectsView() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6 sm:pb-12 lg:px-10 lg:pb-14">
+      <div ref={list} onScroll={e => { session.listScroll = e.currentTarget.scrollTop }} className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6 sm:pb-12 lg:px-10 lg:pb-14">
         <div className="mx-auto w-full max-w-[980px]">
           {projects === null ? null : visibleProjects.length > 0 ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:gap-4 xl:grid-cols-3">
               {visibleProjects.map((project) => (
                 <button
                   key={project.name}
+                  style={{ "--project-color": projectColor(project.name) } as CSSProperties}
                   type="button"
                   data-action={`project-open-${project.name}`}
                   onClick={() => setSelected(project.name)}
-                  className="flex flex-col rounded-xl border border-line bg-surface p-4 text-left transition-colors hover:border-accent/40"
+                  className="project-tile flex flex-col rounded-xl border border-line bg-surface p-4 text-left transition-colors hover:border-accent/40"
                 >
                   <div className="flex items-center gap-2.5">
                     <span

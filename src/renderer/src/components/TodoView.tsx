@@ -8,7 +8,10 @@ import UndoToast from './UndoToast'
 
 type QuadrantMeta = (typeof QUADRANTS)[number]
 
+import { matchesRow, type RowHit } from '../searchNavigation'
+
 interface CardProps {
+  searchTarget?: RowHit
   quadrant: QuadrantMeta
   items: TodoItem[]
   today: string
@@ -22,6 +25,7 @@ interface CardProps {
 }
 
 function QuadrantCard({
+  searchTarget,
   quadrant,
   items,
   today,
@@ -81,6 +85,7 @@ function QuadrantCard({
         {items.map((item) => (
           <TodoRow
             key={`${item.line}-${item.raw}`}
+            highlighted={matchesRow(searchTarget, item)}
             item={item}
             today={today}
             onToggle={onToggle}
@@ -112,7 +117,7 @@ function QuadrantCard({
   )
 }
 
-export default function TodoView() {
+export default function TodoView({ searchTarget }: { searchTarget?: RowHit }) {
   const today = formatDateKey(new Date())
 
   const [doc, setDoc] = useState<TodoDoc | null>(null)
@@ -230,10 +235,11 @@ export default function TodoView() {
           {QUADRANTS.map((quadrant) => (
             <QuadrantCard
               key={quadrant.key}
+              searchTarget={searchTarget}
               quadrant={quadrant}
               items={
                 doc?.items.filter(
-                  (item) => item.quadrant === quadrant.key && !item.done
+                  (item) => item.quadrant === quadrant.key && (!item.done || matchesRow(searchTarget, item))
                 ) ?? []
               }
               today={today}

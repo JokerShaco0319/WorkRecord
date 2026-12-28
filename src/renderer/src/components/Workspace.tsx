@@ -14,11 +14,13 @@ import {
 } from './icons'
 import DayView from './DayView'
 import { useUiLayout } from './LayoutProvider'
+import { ProjectSession } from '../projectSession'
 import ProjectsView from './ProjectsView'
 import ResizeHandle from './ResizeHandle'
-import SearchOverlay from './SearchOverlay'
+import SearchOverlay, { type SearchSession } from './SearchOverlay'
 import SettingsView from './SettingsView'
 import StatsView from './StatsView'
+import type { RowHit } from '../searchNavigation'
 import TodoView from './TodoView'
 
 const WeeklyView = lazy(() => import('./WeeklyView'))
@@ -67,6 +69,7 @@ function NavItem({
   return (
     <button
       type="button"
+      aria-current={active ? "page" : undefined}
       data-action={dataAction}
       title={label}
       onClick={onClick}
@@ -85,8 +88,12 @@ interface WorkspaceProps {
 
 export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProps) {
   const { layout, preview, commit } = useUiLayout()
+  const [projectSession] = useState(() => new ProjectSession())
+  const [compact, setCompact] = useState(false)
   const [view, setView] = useState<View>('day')
   const [searchOpen, setSearchOpen] = useState(false)
+  const [searchSession] = useState<SearchSession>(() => ({ query:'', selected:null, scroll:0 }))
+  const [destination, setDestination] = useState<{ hit: RowHit; nonce:number } | null>(null)
   const [daySeed, setDaySeed] = useState<{ date: string; nonce: number } | null>(null)
   const [weekSeed, setWeekSeed] = useState<{ week: string; nonce: number } | null>(null)
 
@@ -105,8 +112,10 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  function openHit(hit: SearchHit): void {
+  async function openHit(hit: SearchHit) {
+    if (hit.kind === 'project-file') await window.api.files.open(hit.project, hit.category, hit.path, hit.identity)
     setSearchOpen(false)
+    setDestination(hit.kind === "entry" || hit.kind === "todo" ? {hit, nonce:Date.now()} : null)
 
     if (hit.kind === 'entry') {
       setDaySeed({ date: hit.date, nonce: Date.now() })
@@ -116,14 +125,12 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
     } else if (hit.kind === 'weekly') {
       setWeekSeed({ week: hit.week, nonce: Date.now() })
       setView('weekly')
-    } else {
-      void window.api.files.open(hit.project, hit.category, hit.path)
     }
   }
 
   return (
-    <div className="flex h-full" style={rootStyle}>
-      <aside className="flex w-16 shrink-0 flex-col border-r border-line lg:w-[var(--sidebar-width)] lg:border-r-0">
+    <div className="workspace flex h-full" data-compact={compact || undefined} style={rootStyle}>
+      <aside className="workspace-rail flex w-16 shrink-0 flex-col border-r border-line lg:w-[var(--sidebar-width)] lg:border-r-0">
         <div className="px-2 pb-4 pt-6 lg:px-5">
           <div className="flex items-center justify-center gap-2 lg:justify-start">
             <img
@@ -131,7 +138,7 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
               alt="WorkRecord"
               className="h-6 w-6 rounded-md object-cover ring-1 ring-line/60"
             />
-            <span className="hidden text-[13px] font-semibold tracking-tight lg:inline">
+            <span className="hidden text-[17px] font-semibold tracking-tight lg:inline">
               WorkRecord
             </span>
           </div>
@@ -161,6 +168,7 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
             active={view === 'day'}
             dataAction="nav-day"
             onClick={() => {
+              setDestination(null)
               setDaySeed(null)
               setView('day')
             }}
@@ -170,7 +178,7 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
             label="待办"
             active={view === 'todo'}
             dataAction="nav-todo"
-            onClick={() => setView('todo')}
+            onClick={() => { setDestination(null); setView('todo') }}
           />
           <NavItem
             icon={<FolderIcon className="h-4 w-4" />}
@@ -208,6 +216,7 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
         <div className="mt-auto border-t border-line/70 px-2 pb-4 pt-3 lg:px-3">
           <button
             type="button"
+            aria-current={view === "settings" ? "page" : undefined}
             data-action="nav-settings"
             title="设置"
             aria-label="设置"
@@ -244,10 +253,20 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
         onCommit={(sidebarWidth) => commit({ sidebarWidth })}
       />
 
-      <main className="min-w-0 flex-1 overflow-hidden">
-        {view === 'day' && <DayView key={daySeed?.nonce ?? 'day'} initialDate={daySeed?.date} />}
-        {view === 'todo' && <TodoView />}
-        {view === 'projects' && <ProjectsView />}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="workbench-header">
+          <button type="button" aria-label={compact ? '展开导航' : '收起导航'} aria-expanded={!compact}
+            onClick={() => setCompact(value => !value)}>☰</button>
+          <span className="text-muted">工作区</span><span aria-hidden="true" className="text-muted">/</span>
+          <strong>{{day:'今日', todo:'待办', projects:'项目', weekly:'周报', month:'月报', stats:'统计', settings:'设置'}[view]}</strong>
+        </header>
+        {destination && ((view === 'day' && destination.hit.kind === 'entry') || (view === 'todo' && destination.hit.kind === 'todo')) &&
+          <button type="button" data-action="return-search" onClick={() => setSearchOpen(true)}
+            className="self-start mx-4 mt-2 rounded px-2 py-1 text-xs text-accent hover:bg-accent-soft">← 返回搜索结果</button>}
+        <div className="min-h-0 flex-1">
+        {view === 'day' && <DayView key={daySeed?.nonce ?? 'day'} initialDate={daySeed?.date} target={destination?.hit.kind === 'entry' ? destination.hit : undefined} />}
+        {view === 'todo' && <TodoView key={destination?.nonce ?? 'board'} searchTarget={destination?.hit.kind === 'todo' ? destination.hit : undefined} />}
+        {view === 'projects' && <ProjectsView session={projectSession} />}
         {view === 'weekly' && (
           <Suspense fallback={<div className="p-10 text-[12px] text-muted">正在加载周报…</div>}>
             <WeeklyView key={weekSeed?.nonce ?? 'week'} initialWeek={weekSeed?.week} />
@@ -262,9 +281,10 @@ export default function Workspace({ vault, theme, onToggleTheme }: WorkspaceProp
         {view === 'settings' && (
           <SettingsView vaultPath={vault.path} theme={theme} onToggleTheme={onToggleTheme} />
         )}
+        </div>
       </main>
 
-      {searchOpen && <SearchOverlay onClose={() => setSearchOpen(false)} onOpen={openHit} />}
+      {searchOpen && <SearchOverlay session={searchSession} onClose={() => setSearchOpen(false)} onOpen={openHit} />}
     </div>
   )
 }

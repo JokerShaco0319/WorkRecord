@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   ArchiveEntry,
   ProjectDetail as ProjectDetailData,
@@ -17,7 +17,6 @@ import { useFileClipboard } from './FileClipboardProvider'
 import FileActionBar from './FileActionBar'
 import FileFilterBar from './FileFilterBar'
 import FileMetaDialog from './FileMetaDialog'
-import FileTree from './FileTree'
 import {
   ArchiveIcon,
   ChevronLeftIcon,
@@ -35,7 +34,10 @@ import {
 import PopupMenu, { type PopupMenuItem } from './PopupMenu'
 import QuickAccess from './QuickAccess'
 
+import type { ProjectVisit } from '../projectSession'
+
 interface Props {
+  visit: ProjectVisit
   name: string
   onBack: () => void
 }
@@ -62,17 +64,17 @@ function baseName(value: string): string {
   return value.includes('/') ? value.slice(value.lastIndexOf('/') + 1) : value
 }
 
-export default function ProjectDetail({ name, onBack }: Props) {
+export default function ProjectDetail({ name, onBack, visit }: Props) {
   const [detail, setDetail] = useState<ProjectDetailData | null>(null)
-  const [category, setCategory] = useState<string | null>(null)
-  const [mode, setMode] = useState<'timeline' | 'files' | 'assets' | 'archived'>('timeline')
+  const [category, setCategory] = useState(visit.category)
+  const [mode, setMode] = useState(visit.mode)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [newCategory, setNewCategory] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [renamingFile, setRenamingFile] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
-  const [path, setPath] = useState('')
+  const [path, setPath] = useState(visit.path)
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null)
@@ -80,13 +82,23 @@ export default function ProjectDetail({ name, onBack }: Props) {
   const [archived, setArchived] = useState<ArchiveEntry[]>([])
   const [archivedLoading, setArchivedLoading] = useState(false)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
-  const [filterText, setFilterText] = useState('')
-  const [filterColor, setFilterColor] = useState<FileColor | null>(null)
+  const [filterText, setFilterText] = useState(visit.filterText)
+  const [filterColor, setFilterColor] = useState<FileColor | null>(visit.filterColor)
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<{ anchor: HTMLElement; items: PopupMenuItem[] } | null>(null)
   const [metaTarget, setMetaTarget] = useState<ProjectFileInfo[] | null>(null)
   const [entries, setEntries] = useState<TimelineEntry[]>([])
-  const [source, setSource] = useState<{ id: string; name: string } | null>(null)
+  const [source, setSource] = useState(visit.source)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [timelineReady, setTimelineReady] = useState(false)
+  const scrollKey = JSON.stringify([mode, mode === 'files' ? [category, path] : source?.id])
+  const ready = mode === 'timeline' ? timelineReady : detail !== null
+  useLayoutEffect(() => {
+    Object.assign(visit, { mode, category, path, filterText, filterColor, source })
+  }, [visit, mode, category, path, filterText, filterColor, source])
+  useLayoutEffect(() => {
+    if (ready && scroller.current) scroller.current.scrollTop = visit.scroll.get(scrollKey) ?? 0
+  }, [visit, ready, scrollKey])
   const references = new Map<string, string>()
   for (const entry of entries) {
     for (const attachment of entry.attachments) {
@@ -115,7 +127,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
       const current = ++generation
       try {
         const rows = await window.api.timeline.read(name)
-        if (live && current === generation) setEntries(rows)
+        if (live && current === generation) { setEntries(rows); setTimelineReady(true) }
       } catch (e) { if (live) setError(String(e)) }
     }
     const update = () => { void load(); void refresh() }
@@ -703,7 +715,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="shrink-0 border-b border-line/60 px-4 pb-3 pt-5 sm:px-6 sm:pt-7 lg:px-10 lg:pt-8">
+      <div className="project-cover shrink-0 border-b border-line/60 px-4 pb-3 pt-5 sm:px-6 sm:pt-7 lg:px-10 lg:pt-8">
         <div className="mx-auto w-full max-w-[1120px]">
           <button
             type="button"
@@ -718,9 +730,10 @@ export default function ProjectDetail({ name, onBack }: Props) {
           <div className="mt-2 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="truncate text-[22px] font-semibold tracking-tight">
+                <h1 className="truncate text-[27px] font-semibold tracking-tight">
                   {detail?.name ?? name}
                 </h1>
+                <label className="flex items-center gap-1 text-xs text-muted" title="手动维护，保存在项目的 _project.md 中">项目状态
                 <select
                   value={detail?.status ?? 'active'}
                   onChange={(event) => void changeStatus(event.target.value as ProjectStatus)}
@@ -729,7 +742,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
                   <option value="active">进行中</option>
                   <option value="paused">暂停</option>
                   <option value="archived">已归档</option>
-                </select>
+                </select></label>
               </div>
               <p className="mt-1 line-clamp-2 text-[12px] text-muted">
                 {detail?.description || '暂无描述'}
@@ -762,16 +775,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
                 ))}
               </div>
 
-              {mode === 'files' && (
-                <button
-                  type="button"
-                  onClick={() => category && void run(window.api.files.import(name, category, path))}
-                  disabled={!category}
-                  className="h-7 rounded-md bg-accent px-2.5 text-[11px] font-medium text-white transition hover:brightness-110 disabled:opacity-50"
-                >
-                  导入文件
-                </button>
-              )}
+
               <button
                 type="button"
                 onClick={() => void window.api.projects.reveal(name)}
@@ -857,7 +861,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
 
       <div
         onDragOver={(event) => {
-          if (hasFileDrag(event.dataTransfer)) return
+          if (mode !== 'files' || hasFileDrag(event.dataTransfer)) return
           event.preventDefault()
           setDragOver(true)
         }}
@@ -869,9 +873,9 @@ export default function ProjectDetail({ name, onBack }: Props) {
         className="relative min-h-0 flex-1 px-4 py-4 sm:px-6 lg:px-10 lg:py-5"
       >
         <div className="mx-auto flex h-full w-full max-w-[1120px] gap-4">
-          <div className="min-w-0 flex-1 overflow-y-auto pb-4">
+          <div ref={scroller} data-action="project-scroll" onScroll={e => { if (ready) visit.scroll.set(scrollKey, e.currentTarget.scrollTop) }} className="min-w-0 flex-1 overflow-y-auto pb-4">
             {mode === 'timeline' ? (
-              <ProjectTimeline project={name} entries={entries} files={detail?.files ?? []}
+              <ProjectTimeline visit={visit} project={name} entries={entries}
                 source={source} clearSource={() => setSource(null)} />
             ) : mode === 'assets' ? (
               <AssetsPanel key={name} project={name} />
@@ -1053,6 +1057,14 @@ export default function ProjectDetail({ name, onBack }: Props) {
                     ))}
                   </div>
 
+                <button
+                  type="button"
+                  onClick={() => category && void run(window.api.files.import(name, category, path))}
+                  disabled={!category}
+                  className="h-7 rounded-md bg-accent px-2.5 text-[11px] font-medium text-white transition hover:brightness-110 disabled:opacity-50"
+                >
+                  导入文件
+                </button>
                   {creatingFolder ? (
                     <input
                       autoFocus
@@ -1400,20 +1412,7 @@ export default function ProjectDetail({ name, onBack }: Props) {
             )}
           </div>
 
-          {mode === 'files' && category && (
-            <aside className="hidden w-[240px] shrink-0 overflow-auto rounded-xl border border-line bg-surface px-3 py-3 xl:block">
-              <FileTree
-                folders={categoryFolders}
-                files={categoryFiles}
-                currentPath={path}
-                onSelectFolder={setPath}
-                onOpenFile={(file) => void openFile(file)}
-                onDropFiles={(event, folderPath) => {
-                  if (category) void moveDraggedItems(event, category, folderPath)
-                }}
-              />
-            </aside>
-          )}
+
         </div>
 
         {dragOver && mode === 'files' && (

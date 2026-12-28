@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-paper: #f7f6f3;
+  --color-paper: #f7f7f1;
   --color-surface: #ffffff;
-  --color-ink: #1e1c19;
-  --color-muted: #8b857a;
-  --color-line: #e6e2da;
-  --color-accent: #2f6b5f;
-  --color-accent-soft: #e6efec;
+  --color-ink: #192f32;
+  --color-muted: #647575;
+  --color-line: #d8e1dc;
+  --color-accent: #17645e;
+  --color-accent-soft: #dceee6;
   --color-code-bg: #f0eee9;
   --color-chart-bar: #0a8a6e;
 
@@ -22,13 +22,13 @@
 
 .dark {
   color-scheme: dark;
-  --color-paper: #1b1a18;
-  --color-surface: #232120;
-  --color-ink: #e9e5dd;
-  --color-muted: #918b80;
-  --color-line: #37332e;
-  --color-accent: #74b3a2;
-  --color-accent-soft: #24332e;
+  --color-paper: #132022;
+  --color-surface: #1d2d30;
+  --color-ink: #ecf2e9;
+  --color-muted: #a5b9b7;
+  --color-line: #34484a;
+  --color-accent: #8ac8b6;
+  --color-accent-soft: #25433e;
   --color-code-bg: #2c2925;
   --color-chart-bar: #2ea98f;
 }
@@ -192,3 +192,55 @@ body {
 .md-preview input[type='checkbox'] {
   margin-right: 4px;
 }
+
+/* Shared workbench surfaces and interaction states. */
+:root {
+  --color-paper: #fff; --color-surface: #fff; --color-ink: #202832;
+  --color-muted: #566474; --color-line: #cfd7df; --color-accent: #205c9e;
+  --color-accent-soft: #eaf2fb; --color-code-bg: #eff2f5; --chrome: #f4f6f8;
+}
+.dark {
+  --color-paper: #11171e; --color-surface: #191f27; --color-ink: #e1e7ee;
+  --color-muted: #a1afbd; --color-line: #36414e; --color-accent: #88bbf4;
+  --color-accent-soft: #20344a; --color-code-bg: #242d38; --chrome: #161d25;
+}
+.workspace-rail { background: var(--chrome); border-right: 1px solid var(--color-line); }
+.workspace-rail nav { margin-top: 10px; }
+.workspace-rail button { border-radius: 5px; }
+.workspace-rail [aria-current="page"] { background: var(--color-accent-soft); color: var(--color-accent); box-shadow: inset 3px 0 var(--color-accent); }
+.workspace-rail [data-action="open-search"] { border: 1px solid var(--color-line); background: var(--color-paper); }
+.workbench-header { display:flex; align-items:center; gap:12px; min-height:42px; padding:0 18px; border-bottom:1px solid var(--color-line); background:var(--chrome); font-size:12px; }
+.workbench-header button { padding:3px 7px; border:1px solid var(--color-line); border-radius:4px; }
+.workbench-header button:hover { background:var(--color-accent-soft); }
+.workspace main :is(.rounded-xl,.rounded-lg) { border-radius:6px; }
+.workspace main :is(.journal-cover,.project-cover,.project-tile,.asset-node,.record-composer,.timeline-entry) { box-shadow:none; background-image:none; }
+.journal-cover { padding-bottom:16px; border-bottom:1px solid var(--color-line); }
+.journal-date { font-size:clamp(24px,3vw,32px); font-weight:600; letter-spacing:-.025em; }
+.project-cover { background:var(--chrome); }
+.project-tile:hover,.timeline-entry:hover { background:var(--chrome); }
+.record-composer:focus-within { outline:2px solid var(--color-accent); outline-offset:1px; }
+.timeline-date { font:600 13px var(--font-mono); color:var(--color-muted); }
+.timeline-entry { position:relative; border-bottom:1px solid var(--color-line); padding:8px 10px; }
+.asset-node .react-flow__handle { width:9px;height:9px;background:var(--color-accent); }
+button:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+.dark .bg-accent.text-white { color:#102235; }
+[data-drop-hint] {
+  position: relative;
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -2px;
+  background-color: var(--color-accent-soft);
+}
+[data-drop-hint]::after {
+  content: attr(data-drop-hint);
+  position: absolute;
+  inset: auto 8px calc(100% - 10px) auto;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-accent);
+  color: var(--color-surface);
+  font: 600 12px var(--font-sans);
+  pointer-events: none;
+}
+.workspace[data-compact] .workspace-rail,
+.workspace[data-compact] .workspace-rail + [role="separator"] { display:none; }

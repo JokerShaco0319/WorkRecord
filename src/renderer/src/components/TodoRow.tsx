@@ -3,7 +3,10 @@ import type { TodoInput, TodoItem } from '@shared/md/todo'
 import { parseTodoItem } from '@shared/md/todo'
 import { CheckIcon, PencilIcon, TrashIcon } from './icons'
 
+import { useSearchHighlight } from '../searchNavigation'
+
 interface Props {
+  highlighted?: boolean
   item: TodoItem
   today: string
   onToggle: (item: TodoItem) => void
@@ -21,6 +24,7 @@ function editableValue(item: TodoItem): string {
 }
 
 export default function TodoRow({
+  highlighted,
   item,
   today,
   onToggle,
@@ -29,6 +33,7 @@ export default function TodoRow({
   onDragStart,
   onDragEnd
 }: Props) {
+  const row = useSearchHighlight(Boolean(highlighted))
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -78,7 +83,7 @@ export default function TodoRow({
   const overdue = Boolean(item.due && !item.done && item.due < today)
 
   return (
-    <li
+    <li ref={row}
       draggable={!editing}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move'

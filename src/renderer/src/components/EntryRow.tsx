@@ -4,7 +4,14 @@ import { parseEntryLine } from '@shared/md/month'
 import { CheckIcon, PencilIcon, TrashIcon } from './icons'
 import SmartInput from './SmartInput'
 
+import { useSearchHighlight } from '../searchNavigation'
+
+import type { TimelineEntry } from '@shared/api'
+
 interface Props {
+  attachments: TimelineEntry['attachments']
+  openAttachment: (file: TimelineEntry['attachments'][number]) => void
+  highlighted?: boolean
   entry: DailyEntry
   projects: string[]
   tags: string[]
@@ -20,7 +27,8 @@ function toEditable(entry: DailyEntry): string {
   return parts.join(' ')
 }
 
-export default function EntryRow({ entry, projects, tags, onSave, onRemove }: Props) {
+export default function EntryRow({ attachments, openAttachment, highlighted, entry, projects, tags, onSave, onRemove }: Props) {
+  const row = useSearchHighlight(Boolean(highlighted))
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -80,7 +88,7 @@ export default function EntryRow({ entry, projects, tags, onSave, onRemove }: Pr
   }
 
   return (
-    <li className="group flex items-start gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
+    <li ref={row} className="group flex items-start gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface">
       <span className="mt-[4px] w-10 shrink-0 font-mono text-[11px] leading-5 tabular-nums text-muted">
         {entry.time ?? '—'}
       </span>
@@ -124,6 +132,9 @@ export default function EntryRow({ entry, projects, tags, onSave, onRemove }: Pr
             >
               {entry.content}
             </span>
+            {attachments.map(a => <button key={a.id} disabled={a.missing} onClick={() => openAttachment(a)}
+              className="rounded bg-accent-soft px-2 py-1 text-xs text-accent" title={a.category+'/'+a.path}>
+              {a.name}{a.missing && ' · 待定位'}</button>)}
             {entry.tags.map((tag) => (
               <span key={tag} className="rounded-full bg-line/50 px-2 py-px text-[11px] text-muted">
                 #{tag}

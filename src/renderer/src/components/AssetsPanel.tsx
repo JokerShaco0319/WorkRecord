@@ -7,6 +7,7 @@ import {
 } from 'react'
 import type { Asset, AssetField, SecurityStatus } from '@shared/api'
 
+import { AssetIconPicker, AssetSymbol } from './AssetSymbol'
 import AssetCanvas from './AssetCanvas'
 
 let counter = 0
@@ -376,6 +377,7 @@ export default function AssetsPanel({ project }: { project: string }) {
                 className="w-full rounded-md border border-line bg-paper px-2.5 py-1.5 text-[13px] outline-none focus:border-accent/50"
               />
 
+              <AssetIconPicker value={draft.icon} onChange={icon => setDraft({ ...draft, icon })} />
               <div className="mt-2 space-y-1.5">
                 {draft.fields.map((field) => (
                   <div key={field.id} className="flex items-center gap-1.5">
@@ -468,7 +470,8 @@ export default function AssetsPanel({ project }: { project: string }) {
             {assets.filter(asset => asset.id === selected).map((asset) => (
               <div key={asset.id} className="rounded-xl border border-line bg-surface p-3.5">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-baseline gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AssetSymbol id={asset.icon} />
                     <span
                       onDoubleClick={() => void copy(assetText(asset), `${asset.id}-all`)}
                       title="双击复制整条资产"
