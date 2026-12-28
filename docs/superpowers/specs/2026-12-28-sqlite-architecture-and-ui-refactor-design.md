@@ -117,7 +117,8 @@ src/renderer/src/
 ├── pages/
 │   ├── workbench/
 │   │   ├── WorkbenchPage.tsx    # 工作台聚合页
-│   │   ├── DailyComposer.tsx    # 写日报（@项目 / #标签 / /文件 补全、拖拽附件、工作性质）
+│   │   ├── DailyComposer.tsx    # 写日报（复用输入时 @/[[ 项目与 # 标签浮动 Tab 预选、/ 文件与拖拽附件）
+│   │   ├── SmartTextarea.tsx    # 基于原有 SmartInput 演进的多行输入 + 浮动 Tab 补全组件
 │   │   ├── TodoBoard.tsx        # 四象限待办拖拽看板
 │   │   ├── TodoArchivePanel.tsx # 归档待办筛选与分页列表
 │   │   └── WeekTimeline.tsx     # 本周时间线筛选与记录列表
@@ -194,10 +195,10 @@ CREATE TABLE IF NOT EXISTS work_labels (
 
 CREATE TABLE IF NOT EXISTS work_records (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, -- 可空：未通过 @/[[ 指定项目时为日常记录
   work_date TEXT NOT NULL,           -- YYYY-MM-DD
   work_time TEXT NOT NULL,           -- HH:mm
-  kind TEXT NOT NULL,                -- 开发/测试/设计/运维/沟通/其他
+  kind TEXT NOT NULL DEFAULT '',     -- 可选分类（补录/编辑/快捷记录时可填，工作台不强制预选）
   progress INTEGER CHECK (progress IS NULL OR (progress BETWEEN 0 AND 100)),
   content TEXT NOT NULL,
   created_at TEXT NOT NULL,
@@ -445,9 +446,12 @@ CREATE TABLE IF NOT EXISTS work_reports (
 
 ### 7.2 核心页面要点
 1. **工作台**：
-   - 顶部「写日报」卡片：日期选框、`@项目`（支持即时新建项目）/ `#标签` / `/`（选择项目文件或从电脑导入）触发浮层、附件 Chip 列表、拖放文件区、6 类工作性质按钮（`开发/测试/设计/运维/沟通/其他`）、`Enter` 保存 / `Shift+Enter` 换行。
+   - 顶部「写日报」卡片：
+     - **不展示**原型中的固定项目预选徽标与标签/工作类型预选按钮栏；
+     - **沿用并演进原有 `SmartInput` 的输入时浮动 Tab 预选机制**（升级支持多行输入 `Enter` 保存 / `Shift+Enter` 换行）：输入 `@` 或 `[[` 弹出项目候选浮层，输入 `#` 弹出标签候选浮层，使用 `↑↓` 切换、`Tab / Enter` 选中补全；未指定项目时直接存为无项目归属的日常记录（`project_id = NULL`）；从「项目详情 → 写日报」跳转回工作台时，在输入框开头自动带入 `@项目名 `；
+     - 保留日期选框、输入 `/` 选择项目文件或本地导入、拖放文件直接附加（未指定项目时自动归入 `日常资料` 项目附件目录并提示）以及附件 Chip 列表。
    - 中部「四象限待办」：4 象限色条看板，支持 HTML5 拖拽换象限、完成勾选、编辑、归档，一键切入「归档待办」多维筛选分页面板（关键词/项目/象限/月份 + 恢复）。
-   - 底部「本周时间线」：周一至周日，按项目/类型/日期范围/关键词筛选、`＋ 补录工作`、记录行支持拖放附件、`＋ 附件 / 编辑 / 删除`、点击附件打开文件详情弹窗。
+   - 底部「本周时间线」：周一至周日，按项目（含「全部项目 / 未归属项目」）/标签或类型/日期范围/关键词筛选、`＋ 补录工作`、记录行支持拖放附件、`＋ 附件 / 编辑 / 删除`、点击附件打开文件详情弹窗。
 2. **项目管理与项目内 5 标签页**：
    - 项目卡片列表：搜索、状态筛选、新建项目、状态色条卡片（最近工作摘要、日期、记录数、未完成待办数）。
    - `项目概览`：项目说明、快捷写日报/补录、3 张指标跳转卡（工作记录/项目资产/项目文件）、近期工作（最新 5 条）+ 本项目未完成待办计划。
@@ -457,7 +461,7 @@ CREATE TABLE IF NOT EXISTS work_reports (
    - `项目设置`：项目名称/说明/状态编辑、归档与恢复。
 3. **工作报告**：
    - 左侧月历按周排布（每行右侧「周报 ↗」、点击日期切该周周报、顶部「月报」切本月月报、有记录日期蓝色下划线标记）；
-   - 右侧按项目自动汇总记录，持久化到 `work_reports`；通过 `source_hash` 提示记录已变更；编辑模式下分离「汇总正文」与「补充与计划（重新生成时保留）」；支持一键复制与导出本地 `.md` 文件。
+   - 右侧按项目自动汇总记录（无项目归属的日常记录归入 `## 日常记录` 分组），持久化到 `work_reports`；通过 `source_hash` 提示记录已变更；编辑模式下分离「汇总正文」与「补充与计划（重新生成时保留）」；支持一键复制与导出本地 `.md` 文件。
 4. **系统设置**：
    - `数据目录`：展示软件托管 SQLite 路径（支持在资源管理器打开）、配置/切换「实体文件存储目录」、手动「导入旧版工作库」；
    - `备份恢复`：每日备份提醒开关与提醒时间、「立即备份」、备份列表与一键恢复（恢复前自动备份当前库）；
