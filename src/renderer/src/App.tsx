@@ -24,6 +24,7 @@ import {
   type TodoFormOptions,
   type ToastApi
 } from './navigation'
+import WorkbenchPage from './pages/workbench/WorkbenchPage'
 
 /** 活跃事件上报间隔；需明显小于最短的自动锁定时长 */
 const ACTIVITY_THROTTLE_MS = 5000
@@ -50,6 +51,10 @@ function Root() {
   const [manualImport, setManualImport] = useState(false)
   const [route, setRoute] = useState<RouteState>({ page: 'workbench' })
   const [modals, setModals] = useState<ModalEntry[]>([])
+  /** 写日报的带入内容只应用一次；不经 navigate，以免关掉打开中的弹窗 */
+  const consumeCompose = useCallback((): void => {
+    setRoute((current) => (current.page === 'workbench' ? { page: 'workbench' } : current))
+  }, [])
   const [dataVersion, setDataVersion] = useState(0)
   const [lockVersion, setLockVersion] = useState(0)
   const [toast, setToast] = useState<ToastMessage | null>(null)
@@ -249,7 +254,7 @@ function Root() {
     <AppActionsContext.Provider value={actions}>
       {actions.settings.fileRoot ? (
         <AppShell route={route} toast={toast}>
-          <Page route={route} />
+          <Page route={route} onComposeConsumed={consumeCompose} />
         </AppShell>
       ) : (
         <SetupScreen onImport={actions.openMigrationWizard} onReady={actions.refreshSettings} />
@@ -345,17 +350,17 @@ const PROJECT_TAB_LABELS = {
   settings: '项目设置'
 } as const
 
-/** 页面占位：四个主页面与项目详情在后续任务接入 */
-function Page({ route }: { route: RouteState }) {
+/** 尚为占位的页面在后续任务接入 */
+function Page({
+  route,
+  onComposeConsumed
+}: {
+  route: RouteState
+  onComposeConsumed: () => void
+}) {
   switch (route.page) {
     case 'workbench':
-      return (
-        <Placeholder title="工作台">
-          {route.compose
-            ? `将带入项目「${route.compose.projectName}」与 ${route.compose.files.length} 个文件`
-            : '写日报、四象限待办与本周时间线'}
-        </Placeholder>
-      )
+      return <WorkbenchPage compose={route.compose} onComposeConsumed={onComposeConsumed} />
     case 'projects':
       return (
         <Placeholder title="项目管理">
