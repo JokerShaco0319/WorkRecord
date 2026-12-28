@@ -1,0 +1,227 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { addDaysKey, formatDateKey } from '@shared/date'
+import { WORK_KINDS } from '@shared/icons'
+import { useAppActions, type RecordFormOptions } from '../navigation'
+import Modal, { useSubmit } from './Modal'
+import { ProjectSelect } from './ProjectFormModal'
+
+interface FileOption {
+  id: number
+  label: string
+  missing: boolean
+}
+
+export default function RecordFormModal({
+  record,
+  defaults,
+  lockProject,
+  onSaved,
+  onClose
+}: RecordFormOptions & { onClose: () => void }) {
+  const { notifyDataChanged, toast, dataVersion } = useAppActions()
+  const [date, setDate] = useState(
+    record?.date ?? defaults?.date ?? addDaysKey(formatDateKey(new Date()), -1)
+  )
+  const [time, setTime] = useState(record?.time ?? defaults?.time ?? '09:00')
+  const [projectId, setProjectId] = useState<number | null>(
+    record ? record.projectId : (defaults?.projectId ?? null)
+  )
+  const [content, setContent] = useState(record?.content ?? defaults?.content ?? '')
+  const [kind, setKind] = useState(record?.kind ?? defaults?.kind ?? '')
+  const [progress, setProgress] = useState(record?.progress?.toString() ?? '')
+  const [selected, setSelected] = useState<number[]>(
+    () => record?.files.map((file) => file.id) ?? defaults?.fileIds ?? []
+  )
+  const [projectFiles, setProjectFiles] = useState<FileOption[]>([])
+  /** 见过的文件名，切换项目后已勾选的文件仍能显示 */
+  const [known, setKnown] = useState<Map<number, FileOption>>(
+    () =>
+      new Map(
+        record?.files.map((file) => [
+          file.id,
+          { id: file.id, label: `${file.projectName} / ${file.name}`, missing: file.missing }
+        ])
+      )
+  )
+  const { busy, error, setError, run } = useSubmit()
+
+  useEffect(() => {
+    let cancelled = false
+    setProjectFiles([])
+    if (projectId === null) return
+    window.api.files
+      .listTree(projectId)
+      .then((tree) => {
+        if (cancelled) return
+        const options = tree.files.map((file) => ({
+          id: file.id,
+          label: file.relPath,
+          missing: file.missing
+        }))
+        setProjectFiles(options)
+        setKnown((current) => {
+          const next = new Map(current)
+          for (const file of options) {
+            next.set(file.id, { ...file, label: `${tree.projectName} / ${file.label}` })
+          }
+          return next
+        })
+      })
+      .catch(toast.error)
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, dataVersion, toast])
+
+  const listed = new Set(projectFiles.map((file) => file.id))
+  const others = selected
+    .filter((id) => !listed.has(id))
+    .map((id) => known.get(id) ?? { id, label: `文件 #${id}`, missing: false })
+  const kinds = kind && !WORK_KINDS.includes(kind) ? [...WORK_KINDS, kind] : WORK_KINDS
+
+  function toggle(id: number, checked: boolean): void {
+    setSelected((current) => (checked ? [...current, id] : current.filter((item) => item !== id)))
+  }
+
+  function fileCheckbox(file: FileOption) {
+    return (
+      <label key={file.id} className="flex items-start gap-2 py-0.5">
+        <input
+          type="checkbox"
+          className="mt-1.5"
+          checked={selected.includes(file.id)}
+          onChange={(event) => toggle(file.id, event.target.checked)}
+        />
+        <span className="min-w-0">
+          {file.label}
+          {file.missing && <span className="form-error">（文件缺失）</span>}
+        </span>
+      </label>
+    )
+  }
+
+  function submit(event: FormEvent): void {
+    event.preventDefault()
+    if (!content.trim()) {
+      setError('请填写工作内容')
+      return
+    }
+    void run(async () => {
+      const input = {
+        projectId,
+        date,
+        time,
+        kind,
+        progress: progress === '' ? null : Number(progress),
+        content: content.trim(),
+        fileIds: selected
+      }
+      const saved = record
+        ? await window.api.records.update(record.id, input)
+        : await window.api.records.create(input)
+      notifyDataChanged()
+      toast.show(record ? '记录已保存' : '已补录工作记录')
+      onClose()
+      onSaved?.(saved)
+    })
+  }
+
+  return (
+    <Modal title={record ? '编辑记录' : '补录工作'} onClose={onClose} width={560}>
+      <form className="grid gap-3.5" onSubmit={submit}>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="field">
+            <span>日期</span>
+            <input
+              type="date"
+              className="input"
+              required
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>时间</span>
+            <input
+              type="time"
+              className="input"
+              required
+              value={time}
+              onChange={(event) => setTime(event.target.value)}
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span>项目</span>
+          <ProjectSelect
+            value={projectId}
+            onChange={setProjectId}
+            emptyLabel="日常记录（不归属项目）"
+            disabled={lockProject}
+          />
+        </label>
+        <label className="field">
+          <span>工作内容</span>
+          <textarea
+            className="input"
+            autoFocus
+            required
+            placeholder="工作内容（#标签 会自动识别）"
+            value={content}
+            onChange={(event) => setContent(event.target.value)}
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="field">
+            <span>类型（可选）</span>
+            <select className="input" value={kind} onChange={(event) => setKind(event.target.value)}>
+              <option value="">未分类</option>
+              {kinds.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>进度 %（可选）</span>
+            <input
+              type="number"
+              className="input"
+              min={0}
+              max={100}
+              step={1}
+              value={progress}
+              onChange={(event) => setProgress(event.target.value)}
+            />
+          </label>
+        </div>
+        <fieldset className="min-w-0">
+          <legend className="hint mb-1">关联文件</legend>
+          <div className="max-h-[130px] overflow-y-auto">
+            {others.map(fileCheckbox)}
+            {projectFiles.map(fileCheckbox)}
+            {others.length === 0 && projectFiles.length === 0 && (
+              <small className="hint">
+                {projectId === null ? '选择项目后可关联其文件' : '该项目暂无文件'}
+              </small>
+            )}
+          </div>
+        </fieldset>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            保存
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
