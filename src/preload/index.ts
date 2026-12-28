@@ -1,184 +1,164 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { WorkRecordApi } from '@shared/api'
-import type { UpdateProgress } from '@shared/update'
+
+/** Electron 会给主进程错误加上英文前缀，契约要求只保留中文原文 */
+const REMOTE_PREFIX = /^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/
+
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  try {
+    return await ipcRenderer.invoke(channel, ...args)
+  } catch (error) {
+    throw new Error((error as Error).message.replace(REMOTE_PREFIX, ''))
+  }
+}
+
+/** 订阅主进程事件，返回取消订阅函数 */
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, payload: T): void => listener(payload)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
 
 const api: WorkRecordApi = {
-  timeline: {
-    read: project => ipcRenderer.invoke('timeline:read', project),
-    choose: project => ipcRenderer.invoke('timeline:choose', project),
-    attachments: ids => ipcRenderer.invoke('timeline:attachments', ids),
-    drop: (project, paths) => ipcRenderer.invoke('timeline:drop', project, paths),
-    bind: (project, category, path) => ipcRenderer.invoke('timeline:bind', project, category, path),
-    onChanged: callback => {
-      const listener = () => callback()
-      ipcRenderer.on('index:changed', listener)
-      return () => { ipcRenderer.removeListener('index:changed', listener) }
-    }
+  bootstrap: {
+    init: () => invoke('bootstrap:init')
   },
-  vault: {
-    get: () => ipcRenderer.invoke('vault:get'),
-    choose: () => ipcRenderer.invoke('vault:choose'),
-    reveal: () => ipcRenderer.invoke('vault:reveal')
-  },
-  daily: {
-    read: (date) => ipcRenderer.invoke('daily:read', date),
-    appendEntry: (date, entry) => ipcRenderer.invoke('daily:append-entry', date, entry),
-    updateEntry: (date, target, entry) =>
-      ipcRenderer.invoke('daily:update-entry', date, target, entry),
-    removeEntry: (date, target) => ipcRenderer.invoke('daily:remove-entry', date, target),
-    readMonth: (month) => ipcRenderer.invoke('daily:read-month', month),
-    saveMonth: (month, raw) => ipcRenderer.invoke('daily:save-month', month, raw),
-    tags: () => ipcRenderer.invoke('daily:tags')
-  },
-  todo: {
-    read: () => ipcRenderer.invoke('todo:read'),
-    add: (quadrant, input) => ipcRenderer.invoke('todo:add', quadrant, input),
-    update: (target, input) => ipcRenderer.invoke('todo:update', target, input),
-    remove: (target) => ipcRenderer.invoke('todo:remove', target),
-    move: (target, quadrant) => ipcRenderer.invoke('todo:move', target, quadrant),
-    toggle: (target) => ipcRenderer.invoke('todo:toggle', target),
-    archive: (month) => ipcRenderer.invoke('todo:archive', month),
-    restore: (month, target) => ipcRenderer.invoke('todo:restore', month, target)
+  migration: {
+    detectLegacy: (customPath) => invoke('migration:detectLegacy', customPath),
+    chooseLegacyDir: () => invoke('migration:chooseLegacyDir'),
+    start: (options) => invoke('migration:start', options),
+    skip: () => invoke('migration:skip'),
+    onProgress: (listener) => subscribe('migration:progress', listener)
   },
   projects: {
-    list: () => ipcRenderer.invoke('projects:list'),
-    create: (name, preset, categories) =>
-      ipcRenderer.invoke('projects:create', name, preset, categories),
-    read: (name) => ipcRenderer.invoke('projects:read', name),
-    addCategory: (name, category) => ipcRenderer.invoke('projects:add-category', name, category),
-    setStatus: (name, status) => ipcRenderer.invoke('projects:set-status', name, status),
-    reveal: (name) => ipcRenderer.invoke('projects:reveal', name)
+    list: (filter) => invoke('projects:list', filter),
+    getOverview: (projectId) => invoke('projects:getOverview', projectId),
+    create: (input) => invoke('projects:create', input),
+    update: (projectId, input) => invoke('projects:update', projectId, input),
+    setStatus: (projectId, status) => invoke('projects:setStatus', projectId, status)
   },
-  weekly: {
-    preview: (week) => ipcRenderer.invoke('weekly:preview', week),
-    read: (week) => ipcRenderer.invoke('weekly:read', week),
-    generate: (week) => ipcRenderer.invoke('weekly:generate', week),
-    save: (week, raw) => ipcRenderer.invoke('weekly:save', week, raw),
-    export: (week, text) => ipcRenderer.invoke('weekly:export', week, text)
+  records: {
+    list: (filter) => invoke('records:list', filter),
+    create: (input) => invoke('records:create', input),
+    update: (recordId, input) => invoke('records:update', recordId, input),
+    remove: (recordId) => invoke('records:remove', recordId),
+    listLabels: () => invoke('records:listLabels'),
+    addAttachments: (recordId, paths) => invoke('records:addAttachments', recordId, paths)
+  },
+  todos: {
+    listActive: () => invoke('todos:listActive'),
+    listArchived: (filter) => invoke('todos:listArchived', filter),
+    listArchiveMonths: () => invoke('todos:listArchiveMonths'),
+    create: (input) => invoke('todos:create', input),
+    update: (todoId, input) => invoke('todos:update', todoId, input),
+    toggle: (todoId, done) => invoke('todos:toggle', todoId, done),
+    moveQuadrant: (todoId, quadrant) => invoke('todos:moveQuadrant', todoId, quadrant),
+    archive: (todoId) => invoke('todos:archive', todoId),
+    restore: (todoId) => invoke('todos:restore', todoId),
+    remove: (todoId) => invoke('todos:remove', todoId)
   },
   files: {
-    import: (project, category, dir) => ipcRenderer.invoke('files:import', project, category, dir),
-    importPaths: (project, category, dir, paths) =>
-      ipcRenderer.invoke('files:import-paths', project, category, dir, paths),
-    open: (project, category, path, identity) => ipcRenderer.invoke('files:open', project, category, path, identity),
-    reveal: (project, category, path) =>
-      ipcRenderer.invoke('files:reveal', project, category, path),
-    rename: (project, category, path, newName) =>
-      ipcRenderer.invoke('files:rename', project, category, path, newName),
-    renameFolder: (project, category, path, newName) =>
-      ipcRenderer.invoke('files:rename-folder', project, category, path, newName),
-    moveMany: (project, files, toCategory, toPath) =>
-      ipcRenderer.invoke('files:move-many', project, files, toCategory, toPath),
-    archiveMany: (project, items) =>
-      ipcRenderer.invoke('files:archive-many', project, items),
-    trashMany: (project, items) => ipcRenderer.invoke('files:trash-many', project, items),
-    transfer: (sourceProject, items, targetProject, targetCategory, targetPath, mode) =>
-      ipcRenderer.invoke(
-        'files:transfer',
-        sourceProject,
-        items,
-        targetProject,
-        targetCategory,
-        targetPath,
-        mode
-      ),
-    updateMeta: (project, refs, patch) =>
-      ipcRenderer.invoke('files:update-meta', project, refs, patch),
-    togglePinned: (project, folder) =>
-      ipcRenderer.invoke('files:toggle-pinned', project, folder),
-    listArchived: (project) => ipcRenderer.invoke('files:list-archived', project),
-    restoreArchived: (project, id) =>
-      ipcRenderer.invoke('files:restore-archived', project, id),
-    trashArchived: (project, id) => ipcRenderer.invoke('files:trash-archived', project, id),
-    openArchived: (project, id, path) =>
-      ipcRenderer.invoke('files:open-archived', project, id, path),
-    revealArchived: (project, id, path) =>
-      ipcRenderer.invoke('files:reveal-archived', project, id, path),
-    createFolder: (project, category, dir, name) =>
-      ipcRenderer.invoke('files:create-folder', project, category, dir, name),
+    listTree: (projectId) => invoke('files:listTree', projectId),
+    createFolder: (projectId, parentId, name) =>
+      invoke('files:createFolder', projectId, parentId, name),
+    renameFolder: (folderId, name) => invoke('files:renameFolder', folderId, name),
+    deleteFolder: (folderId) => invoke('files:deleteFolder', folderId),
+    chooseAndImport: (projectId, folderId) => invoke('files:chooseAndImport', projectId, folderId),
+    importPaths: (projectId, folderId, paths, mode) =>
+      invoke('files:importPaths', projectId, folderId, paths, mode),
+    chooseLocalPaths: () => invoke('files:chooseLocalPaths'),
+    renameFile: (fileId, name) => invoke('files:renameFile', fileId, name),
+    batchRename: (fileIds, prefix) => invoke('files:batchRename', fileIds, prefix),
+    moveFiles: (fileIds, targetFolderId) => invoke('files:moveFiles', fileIds, targetFolderId),
+    deleteFiles: (fileIds) => invoke('files:deleteFiles', fileIds),
+    toggleFavorite: (fileId) => invoke('files:toggleFavorite', fileId),
+    setTags: (fileIds, tags, mode) => invoke('files:setTags', fileIds, tags, mode),
+    listFileRecords: (fileId) => invoke('files:listFileRecords', fileId),
+    setFileRecords: (fileId, recordIds) => invoke('files:setFileRecords', fileId, recordIds),
+    open: (fileId) => invoke('files:open', fileId),
+    reveal: (fileId) => invoke('files:reveal', fileId),
+    rescan: (projectId) => invoke('files:rescan', projectId),
     pathOf: (file) => webUtils.getPathForFile(file)
   },
-  backups: {
-    list: () => ipcRenderer.invoke('backups:list'),
-    create: () => ipcRenderer.invoke('backups:create'),
-    restore: (date) => ipcRenderer.invoke('backups:restore', date)
-  },
-  search: {
-    query: (text, limit) => ipcRenderer.invoke('search:query', text, limit)
-  },
-  settings: {
-    get: () => ipcRenderer.invoke('settings:get'),
-    setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
-    setSecretClearSeconds: (seconds) =>
-      ipcRenderer.invoke('settings:set-secret-clear-seconds', seconds),
-    setLaunchAtLogin: (enabled) =>
-      ipcRenderer.invoke('settings:set-launch-at-login', enabled),
-    setBackupReminder: (enabled, time) =>
-      ipcRenderer.invoke('settings:set-backup-reminder', enabled, time),
-    setUpdatePreference: (enabled, source) =>
-      ipcRenderer.invoke('settings:set-update-preference', enabled, source),
-    setUiLayout: (patch) => ipcRenderer.invoke('settings:set-ui-layout', patch)
-  },
-  update: {
-    bootstrap: () => ipcRenderer.invoke('update:bootstrap'),
-    check: (manual) => ipcRenderer.invoke('update:check', Boolean(manual)),
-    dismiss: (version) => ipcRenderer.invoke('update:dismiss', version),
-    open: (url) => ipcRenderer.invoke('update:open', url),
-    download: (url, sha256) => ipcRenderer.invoke('update:download', url, sha256),
-    install: (filePath) => ipcRenderer.invoke('update:install', filePath),
-    cancel: () => ipcRenderer.invoke('update:cancel'),
-    onProgress: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, progress: UpdateProgress): void =>
-        listener(progress)
-      ipcRenderer.on('update:progress', handler)
-      return () => {
-        ipcRenderer.removeListener('update:progress', handler)
-      }
-    }
-  },
-  shortcut: {
-    createStartMenu: () => ipcRenderer.invoke('shortcut:create-start-menu')
-  },
-  clipboard: {
-    write: (text) => ipcRenderer.invoke('clipboard:write', text)
-  },
-  capture: {
-    submit: (text) => ipcRenderer.invoke('capture:submit', text),
-    close: () => ipcRenderer.invoke('capture:close'),
-    resize: (height) => ipcRenderer.invoke('capture:resize', height),
-    onReset: (listener) => {
-      const handler = (): void => listener()
-      ipcRenderer.on('capture:reset', handler)
-      return () => {
-        ipcRenderer.removeListener('capture:reset', handler)
-      }
-    }
-  },
-  events: {
-    onDataChanged: (listener) => {
-      const handler = (): void => listener()
-      ipcRenderer.on('data:changed', handler)
-      return () => {
-        ipcRenderer.removeListener('data:changed', handler)
-      }
-    }
+  catalog: {
+    listSubtypes: () => invoke('catalog:listSubtypes'),
+    saveSubtype: (input) => invoke('catalog:saveSubtype', input),
+    deleteSubtype: (id, replacementId) => invoke('catalog:deleteSubtype', id, replacementId),
+    listFileTags: () => invoke('catalog:listFileTags'),
+    saveFileTag: (id, name) => invoke('catalog:saveFileTag', id, name),
+    deleteFileTag: (id) => invoke('catalog:deleteFileTag', id)
   },
   security: {
-    status: () => ipcRenderer.invoke('security:status'),
-    setup: (password) => ipcRenderer.invoke('security:setup', password),
-    unlock: (password) => ipcRenderer.invoke('security:unlock', password),
-    lock: () => ipcRenderer.invoke('security:lock')
+    status: () => invoke('security:status'),
+    setup: (password) => invoke('security:setup', password),
+    unlock: (password) => invoke('security:unlock', password),
+    lock: () => invoke('security:lock'),
+    changePassword: (currentPassword, nextPassword) =>
+      invoke('security:changePassword', currentPassword, nextPassword),
+    touchActivity: () => invoke('security:touchActivity'),
+    copySecret: (text) => invoke('security:copySecret', text),
+    onLocked: (listener) => subscribe('security:locked', () => listener())
   },
   assets: {
-    graph: project => ipcRenderer.invoke('assets:graph', project),
-    change: (project, change) => ipcRenderer.invoke('assets:change', project, change),
-    list: (project) => ipcRenderer.invoke('assets:list', project),
-    save: (project, asset) => ipcRenderer.invoke('assets:save', project, asset),
-    remove: (project, id) => ipcRenderer.invoke('assets:remove', project, id),
-    copy: (text) => ipcRenderer.invoke('assets:copy', text)
+    listByProject: (projectId) => invoke('assets:listByProject', projectId),
+    save: (projectId, input) => invoke('assets:save', projectId, input),
+    remove: (assetId) => invoke('assets:remove', assetId),
+    moveNodes: (moves) => invoke('assets:moveNodes', moves),
+    saveRelation: (projectId, input) => invoke('assets:saveRelation', projectId, input),
+    removeRelation: (relationId) => invoke('assets:removeRelation', relationId),
+    exportWrenc: (projectId, assetIds) => invoke('assets:exportWrenc', projectId, assetIds),
+    inspectWrenc: (filePath, password) => invoke('assets:inspectWrenc', filePath, password),
+    importWrenc: (projectId, bundle, actions) =>
+      invoke('assets:importWrenc', projectId, bundle, actions)
   },
-  stats: {
-    range: (start, end) => ipcRenderer.invoke('stats:range', start, end)
+  reports: {
+    get: (kind, anchorDate) => invoke('reports:get', kind, anchorDate),
+    generate: (kind, anchorDate) => invoke('reports:generate', kind, anchorDate),
+    saveDraft: (kind, periodStart, autoText, extraText) =>
+      invoke('reports:saveDraft', kind, periodStart, autoText, extraText),
+    exportMarkdown: (title, defaultFileName, content) =>
+      invoke('reports:exportMarkdown', title, defaultFileName, content),
+    activeDates: (month) => invoke('reports:activeDates', month)
+  },
+  search: {
+    query: (keyword) => invoke('search:query', keyword)
+  },
+  backups: {
+    list: () => invoke('backups:list'),
+    create: () => invoke('backups:create'),
+    restore: (fileName) => invoke('backups:restore', fileName)
+  },
+  settings: {
+    get: () => invoke('settings:get'),
+    update: (patch) => invoke('settings:update', patch),
+    chooseFileRoot: () => invoke('settings:chooseFileRoot'),
+    changeFileRoot: (newRoot, mode) => invoke('settings:changeFileRoot', newRoot, mode),
+    openDbFolder: () => invoke('settings:openDbFolder'),
+    openFileRoot: () => invoke('settings:openFileRoot')
+  },
+  update: {
+    bootstrap: () => invoke('update:bootstrap'),
+    check: (manual) => invoke('update:check', Boolean(manual)),
+    dismiss: (version) => invoke('update:dismiss', version),
+    open: (url) => invoke('update:open', url),
+    download: (url, sha256) => invoke('update:download', url, sha256),
+    install: (filePath) => invoke('update:install', filePath),
+    cancel: () => invoke('update:cancel'),
+    onProgress: (listener) => subscribe('update:progress', listener)
+  },
+  shortcut: {
+    createStartMenu: () => invoke('shortcut:createStartMenu')
+  },
+  capture: {
+    submit: (input) => invoke('capture:submit', input),
+    close: () => invoke('capture:close'),
+    resize: (height) => invoke('capture:resize', height),
+    onReset: (listener) => subscribe('capture:reset', () => listener())
+  },
+  events: {
+    onDataChanged: (listener) => subscribe('data:changed', () => listener())
   }
 }
 

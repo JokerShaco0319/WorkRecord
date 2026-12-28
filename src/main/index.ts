@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, globalShortcut, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, Tray, globalShortcut, nativeImage, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -6,12 +6,9 @@ import { formatDateKey } from '@shared/date'
 import windowIcon from '../../resources/icon.png?asset'
 import trayIcon from '../../resources/tray.png?asset'
 import { openCapture } from './capture'
-import { resolveDataPaths } from './dataPaths'
-import { fileIndex } from './fileIndex'
-import { registerIpc } from './ipc'
+import { resolveDataPaths, resolveDatabasePaths } from './dataPaths'
+import { createAppContext, registerIpc, type AppContext } from './ipc/index'
 import { notifyBackupReminder, notifyDueTodos } from './reminders'
-import { migrateCompletedTodos } from './todoArchive'
-import { readAppConfig } from './vault'
 
 app.setName('WorkRecord')
 app.setAppUserModelId('com.workrecord.app')
@@ -69,7 +66,7 @@ if (!isPrimaryInstance) {
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
-let windowTheme: 'light' | 'dark' = 'light'
+let context: AppContext | null = null
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -113,7 +110,7 @@ function createWindow(): void {
     show: !startHidden,
     title: 'WorkRecord',
     icon: windowIcon,
-    backgroundColor: windowTheme === 'dark' ? '#1b1a18' : '#f7f6f3',
+    backgroundColor: context?.settingsRepo.getAll().theme === 'dark' ? '#1b1a18' : '#f7f6f3',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -223,49 +220,56 @@ function createWindow(): void {
   }
 }
 
+function startReminders(services: AppContext): void {
+  const run = (check: () => void): void => {
+    try {
+      check()
+    } catch (err) {
+      console.error('提醒检查失败：', err)
+    }
+  }
+  const dueTodos = (): void =>
+    run(() => notifyDueTodos(services, formatDateKey(new Date()), showMainWindow))
+  const backup = (): void => run(() => notifyBackupReminder(services, new Date(), showMainWindow))
+
+  dueTodos()
+  setInterval(dueTodos, 4 * 60 * 60 * 1000)
+  backup()
+  setInterval(backup, 60 * 1000)
+}
+
 app.whenReady().then(() => {
   if (!isPrimaryInstance) return
 
-  registerIpc(() => mainWindow)
-  createTray()
-
-  globalShortcut.register('CommandOrControl+Shift+Space', () => openCapture())
-
-  void readAppConfig()
-    .then(async (config) => {
-      windowTheme = config.theme
-      createWindow()
-
-      if (!config.vaultPath) return
-      fileIndex.setVault(config.vaultPath)
-      const today = formatDateKey(new Date())
-      await migrateCompletedTodos(config.vaultPath, today)
-      await notifyDueTodos(config.vaultPath, today, showMainWindow).catch(() => false)
+  try {
+    context = createAppContext({
+      ...resolveDatabasePaths(app.getPath('userData'), process.env),
+      legacyConfigPath: join(app.getPath('userData'), 'config.json'),
+      getMainWindow: () => mainWindow,
+      onQuickCapture: openCapture
     })
-    .catch(() => {
-      createWindow()
-    })
-
-  setInterval(() => {
-    void readAppConfig()
-      .then((config) => {
-        if (!config.vaultPath) return
-        return notifyDueTodos(config.vaultPath, formatDateKey(new Date()), showMainWindow)
-      })
-      .catch(() => {})
-  }, 4 * 60 * 60 * 1000)
-
-  const checkBackupReminder = (): void => {
-    void readAppConfig()
-      .then((config) => {
-        if (!config.vaultPath) return
-        return notifyBackupReminder(config.vaultPath, new Date(), showMainWindow)
-      })
-      .catch(() => {})
+  } catch (err) {
+    dialog.showErrorBox('WorkRecord 启动失败', `无法打开数据库：${(err as Error).message}`)
+    app.quit()
+    return
   }
 
-  checkBackupReminder()
-  setInterval(checkBackupReminder, 60 * 1000)
+  // 用户可能在系统设置里改过开机启动项，以系统实际状态为准
+  context.settingsRepo.set(
+    'launchAtLogin',
+    app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin
+  )
+  registerIpc(context)
+  createTray()
+  createWindow()
+
+  try {
+    context.rebindGlobalShortcuts()
+  } catch (err) {
+    console.error(err)
+  }
+  void context.startFileSync()
+  startReminders(context)
 
   if (process.env.WORKRECORD_OPEN_CAPTURE) openCapture()
 
@@ -284,6 +288,8 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  context?.dispose()
+  context = null
 })
 
 app.on('window-all-closed', () => {

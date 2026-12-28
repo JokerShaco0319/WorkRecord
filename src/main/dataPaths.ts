@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export interface DataPathOptions {
   env: NodeJS.ProcessEnv
@@ -12,6 +12,22 @@ export interface DataPaths {
   sessionData: string
   updates: string
   crashDumps: string
+}
+
+export interface DatabasePaths {
+  dbPath: string
+  backupsDir: string
+}
+
+/**
+ * 托管数据库位于 `<userData>/data/`；便携版的 userData 本身就是 `<exe>/data`，不再嵌套一层。
+ * 入参用实际生效的 userData，开发态与目录回退时同样适用。
+ */
+export function resolveDatabasePaths(userData: string, env: NodeJS.ProcessEnv): DatabasePaths {
+  const portable = env.PORTABLE_EXECUTABLE_DIR
+  const dataDir =
+    portable && resolve(userData) === resolve(portable, 'data') ? userData : join(userData, 'data')
+  return { dbPath: join(dataDir, 'workrecord.db'), backupsDir: join(dataDir, 'backups') }
 }
 
 /**

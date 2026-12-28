@@ -149,19 +149,24 @@ export class SecuritySession {
     this.timer = null
   }
 
-  /** 到期时仅当剪贴板仍是本次写入的内容才清空 */
+  /** 到期时仅当剪贴板仍是本次写入的内容才清空；剪贴板读写可以是异步的 */
   copyWithExpiry(
     text: string,
-    writeClipboard: (t: string) => void,
-    readClipboard: () => string,
+    writeClipboard: (t: string) => unknown,
+    readClipboard: () => string | Promise<string>,
     schedule: Schedule = defaultSchedule
   ): { expirySeconds: number } {
     const expirySeconds = this.settingsRepo.getAll().clipboardExpirySeconds
     writeClipboard(text)
     const version = ++this.clipboardVersion
     if (expirySeconds > 0) {
+      const clear = (current: string): void => {
+        if (version === this.clipboardVersion && current === text) writeClipboard('')
+      }
       schedule(() => {
-        if (version === this.clipboardVersion && readClipboard() === text) writeClipboard('')
+        const current = readClipboard()
+        if (typeof current === 'string') clear(current)
+        else void current.then(clear).catch(() => undefined)
       }, expirySeconds * 1000)
     }
     return { expirySeconds }

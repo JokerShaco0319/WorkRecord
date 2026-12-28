@@ -13,7 +13,12 @@ import {
   type FileMetaEntry,
   type FolderMetaEntry
 } from '@shared/fileMeta'
-import type { ProjectFileRef } from '@shared/api'
+
+/** 旧版 0.4.x 的文件定位方式：分类目录 + 目录内相对路径 */
+export interface ProjectFileRef {
+  category: string
+  path: string
+}
 
 export interface FileMetaPatch {
   addTags?: string[]

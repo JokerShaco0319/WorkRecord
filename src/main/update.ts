@@ -1,7 +1,7 @@
 import { app, net, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync } from 'node:fs'
+import { createWriteStream, existsSync, readFileSync } from 'node:fs'
 import { mkdir, unlink } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { Readable, Transform } from 'node:stream'
@@ -19,7 +19,7 @@ import {
   type UpdateProgress,
   type UpdateSource
 } from '@shared/update'
-import { appConfigPath, readAppConfig, updateAppConfig } from './vault'
+import type { SettingsRepo } from './db/repos/settingsRepo'
 import { resolveDataPaths } from './dataPaths'
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -39,38 +39,45 @@ export function invalidateUpdateCache(): void {
   cached = null
 }
 
+/** 0.4.x 升级用户尚无数据库记录时，从旧 config.json 推断上次运行的版本 */
+function legacySeenVersion(legacyConfigPath: string): string | null {
+  if (!existsSync(legacyConfigPath)) return null
+  try {
+    const { lastSeenVersion } = JSON.parse(readFileSync(legacyConfigPath, 'utf8'))
+    if (typeof lastSeenVersion === 'string') return lastSeenVersion
+  } catch {
+    // 配置损坏时按最早版本处理
+  }
+  return '0.0.0'
+}
+
 /**
  * 启动时读取本地更新日志：升级到新版本后的首次启动会返回本次更新内容。
- * 新安装（没有配置文件）不弹更新说明。
+ * 新安装（没有任何历史版本信息）不弹更新说明。
  */
-export async function bootstrapUpdate(): Promise<{
+export async function bootstrapUpdate(
+  settings: SettingsRepo,
+  legacyConfigPath: string
+): Promise<{
   currentVersion: string
   portable: boolean
   notes: ReleaseNote[]
 }> {
   const current = currentVersion()
   const portable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR)
-  const hadConfig = existsSync(appConfigPath())
-  const config = await readAppConfig()
-
-  if (!config.lastSeenVersion) {
-    const notes = hadConfig ? notesBetween('0.0.0', current) : []
-    await updateAppConfig({ lastSeenVersion: current })
-    return { currentVersion: current, portable, notes }
-  }
-
-  if (compareVersions(config.lastSeenVersion, current) < 0) {
-    const notes = notesBetween(config.lastSeenVersion, current)
-    await updateAppConfig({ lastSeenVersion: current })
-    return { currentVersion: current, portable, notes }
-  }
-
-  return { currentVersion: current, portable, notes: [] }
+  const seen =
+    settings.get<string | null>('lastSeenVersion', null) ?? legacySeenVersion(legacyConfigPath)
+  const notes = seen && compareVersions(seen, current) < 0 ? notesBetween(seen, current) : []
+  if (!seen || compareVersions(seen, current) < 0) settings.set('lastSeenVersion', current)
+  return { currentVersion: current, portable, notes }
 }
 
-export async function checkForUpdate(manual: boolean): Promise<UpdateCheckResult> {
+export async function checkForUpdate(
+  settings: SettingsRepo,
+  manual: boolean
+): Promise<UpdateCheckResult> {
   const current = currentVersion()
-  const config = await readAppConfig()
+  const config = settings.getAll()
 
   if (!manual) {
     if (!config.updateCheckEnabled) return emptyResult(current, '自动检查已关闭')
@@ -87,10 +94,10 @@ export async function checkForUpdate(manual: boolean): Promise<UpdateCheckResult
 
   if (inflight) return inflight
 
-  inflight = runCheck(config.updateSource, current)
-    .then(async (result) => {
+  inflight = runCheck(settings, config.updateSource, current)
+    .then((result) => {
       cached = { source: config.updateSource, result }
-      if (result.checkedAt) await updateAppConfig({ lastUpdateCheck: result.checkedAt })
+      if (result.checkedAt) settings.set('lastUpdateCheck', result.checkedAt)
       return result
     })
     .finally(() => {
@@ -100,8 +107,8 @@ export async function checkForUpdate(manual: boolean): Promise<UpdateCheckResult
   return inflight
 }
 
-export async function dismissVersion(version: string): Promise<void> {
-  await updateAppConfig({ skippedVersion: version })
+export function dismissVersion(settings: SettingsRepo, version: string): void {
+  settings.set('skippedVersion', version)
 }
 
 export async function openUpdateUrl(url: string): Promise<void> {
@@ -216,7 +223,11 @@ export async function installUpdate(filePath: string): Promise<void> {
   setTimeout(() => app.exit(0), 100)
 }
 
-async function runCheck(source: UpdateSource, current: string): Promise<UpdateCheckResult> {
+async function runCheck(
+  settings: SettingsRepo,
+  source: UpdateSource,
+  current: string
+): Promise<UpdateCheckResult> {
   const checkedAt = new Date().toISOString()
   const channels: UpdateChannel[] = source === 'auto' ? ['gitcode', 'github'] : [source]
 
@@ -239,7 +250,7 @@ async function runCheck(source: UpdateSource, current: string): Promise<UpdateCh
       (left.channel === 'gitcode' ? -1 : 1)
   )
   const best = found[0]
-  const config = await readAppConfig()
+  const skippedVersion = settings.get<string | null>('skippedVersion', null)
   const hasUpdate = compareVersions(best.manifest.version, current) > 0
   const candidates = downloadCandidates(best.manifest, source)
   const chosen = hasUpdate ? await firstReachable(candidates) : (candidates[0] ?? null)
@@ -248,7 +259,7 @@ async function runCheck(source: UpdateSource, current: string): Promise<UpdateCh
     currentVersion: current,
     latestVersion: best.manifest.version,
     hasUpdate,
-    skipped: config.skippedVersion === best.manifest.version,
+    skipped: skippedVersion === best.manifest.version,
     notes: best.manifest.notes ?? null,
     date: best.manifest.date ?? null,
     source: best.channel,

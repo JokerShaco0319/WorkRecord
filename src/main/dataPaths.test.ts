@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { resolveDataPaths } from './dataPaths'
+import { resolveDataPaths, resolveDatabasePaths } from './dataPaths'
 
 const base = {
   isPackaged: true,
@@ -39,5 +39,19 @@ describe('数据目录', () => {
 
   it('开发态沿用默认位置', () => {
     expect(resolveDataPaths({ ...base, isPackaged: false, env: {} })).toBeNull()
+  })
+
+  it('数据库与备份位于 userData/data', () => {
+    const userData = join(base.appData, 'WorkRecord')
+    expect(resolveDatabasePaths(userData, {})).toEqual({
+      dbPath: join(userData, 'data', 'workrecord.db'),
+      backupsDir: join(userData, 'data', 'backups')
+    })
+  })
+
+  it('便携版数据库直接放在 exe 旁的 data 目录', () => {
+    const env = { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps\\WorkRecord' }
+    const userData = join('D:\\Apps\\WorkRecord', 'data')
+    expect(resolveDatabasePaths(userData, env).dbPath).toBe(join(userData, 'workrecord.db'))
   })
 })
