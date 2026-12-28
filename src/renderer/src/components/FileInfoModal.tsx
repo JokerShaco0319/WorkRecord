@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ProjectFileItem, WorkRecordItem } from '@shared/api'
 import { useAppActions } from '../navigation'
 import Modal, { useSubmit } from './Modal'
@@ -9,6 +9,8 @@ const DAILY_PROJECT_NAME = '日常资料'
 interface Props {
   projectId: number
   fileId: number
+  /** 打开后直接进入关联记录视图 */
+  linking?: boolean
   onClose: () => void
 }
 
@@ -35,12 +37,18 @@ function recordMeta(record: WorkRecordItem): string {
     .join(' · ')
 }
 
-export default function FileInfoModal({ projectId, fileId, onClose }: Props) {
+export default function FileInfoModal({
+  projectId,
+  fileId,
+  linking: startInLinking,
+  onClose
+}: Props) {
   const { dataVersion, notifyDataChanged, toast, navigate, openRecordForm } = useAppActions()
   const [detail, setDetail] = useState<FileDetail | null>(null)
   const [loadError, setLoadError] = useState('')
   const [linking, setLinking] = useState<Linking | null>(null)
   const { busy, error, run } = useSubmit()
+  const autoLinked = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -59,6 +67,33 @@ export default function FileInfoModal({ projectId, fileId, onClose }: Props) {
       cancelled = true
     }
   }, [projectId, fileId, dataVersion])
+
+  async function startLinking(projectName: string): Promise<void> {
+    try {
+      const lists = await Promise.all([
+        window.api.records.list({ projectId }),
+        projectName === DAILY_PROJECT_NAME
+          ? window.api.records.list({ projectId: null })
+          : Promise.resolve([]),
+        window.api.files.listFileRecords(fileId)
+      ])
+      // 保存时整体替换关联，因此已关联的记录（可能属于其他项目）必须在列表中
+      const linked = lists[2]
+      const merged = new Map(lists.flat().map((record) => [record.id, record]))
+      const candidates = [...merged.values()].sort((a, b) =>
+        `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
+      )
+      setLinking({ candidates, selected: new Set(linked.map((record) => record.id)), keyword: '' })
+    } catch (cause) {
+      toast.error(cause)
+    }
+  }
+
+  useEffect(() => {
+    if (!startInLinking || !detail || autoLinked.current) return
+    autoLinked.current = true
+    void startLinking(detail.projectName)
+  })
 
   if (!detail || loadError) {
     return (
@@ -80,27 +115,6 @@ export default function FileInfoModal({ projectId, fileId, onClose }: Props) {
         files: [{ id: file.id, name: file.name, projectId: file.projectId }]
       }
     })
-  }
-
-  async function startLinking(): Promise<void> {
-    try {
-      const lists = await Promise.all([
-        window.api.records.list({ projectId }),
-        projectName === DAILY_PROJECT_NAME
-          ? window.api.records.list({ projectId: null })
-          : Promise.resolve([]),
-        window.api.files.listFileRecords(fileId)
-      ])
-      // 保存时整体替换关联，因此已关联的记录（可能属于其他项目）必须在列表中
-      const linked = lists[2]
-      const merged = new Map(lists.flat().map((record) => [record.id, record]))
-      const candidates = [...merged.values()].sort((a, b) =>
-        `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
-      )
-      setLinking({ candidates, selected: new Set(linked.map((record) => record.id)), keyword: '' })
-    } catch (cause) {
-      toast.error(cause)
-    }
   }
 
   function toggle(id: number, checked: boolean): void {
@@ -151,7 +165,7 @@ export default function FileInfoModal({ projectId, fileId, onClose }: Props) {
           type="button"
           className="btn btn-sm"
           disabled={linking !== null}
-          onClick={() => void startLinking()}
+          onClick={() => void startLinking(projectName)}
         >
           管理已有记录关联
         </button>

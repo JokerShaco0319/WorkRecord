@@ -86,7 +86,8 @@ export interface AppActions {
   openRecordForm(options?: RecordFormOptions): void
   openTodoForm(options?: TodoFormOptions): void
   openProjectForm(options?: ProjectFormOptions): void
-  openFileInfo(target: { projectId: number; fileId: number }): void
+  /** linking 为 true 时直接进入「管理记录关联」视图 */
+  openFileInfo(target: { projectId: number; fileId: number; linking?: boolean }): void
   /** 手动导入旧版工作库 */
   openMigrationWizard(): void
   confirm(options: ConfirmOptions): void

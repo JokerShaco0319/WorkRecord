@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AppSettings, BootstrapState, LegacyDetection } from '@shared/api'
-import { PROJECT_STATUS_LABELS } from '@shared/icons'
 import AppShell, { PageHeader, type ToastMessage } from './components/AppShell'
 import FileInfoModal from './components/FileInfoModal'
 import GlobalSearchModal from './components/GlobalSearchModal'
@@ -24,6 +23,8 @@ import {
   type TodoFormOptions,
   type ToastApi
 } from './navigation'
+import ProjectDetailPage from './pages/projects/ProjectDetailPage'
+import ProjectsPage from './pages/projects/ProjectsPage'
 import WorkbenchPage from './pages/workbench/WorkbenchPage'
 
 /** 活跃事件上报间隔；需明显小于最短的自动锁定时长 */
@@ -168,7 +169,7 @@ function Root() {
       openProjectForm(options?: ProjectFormOptions): void {
         openModal((close) => <ProjectFormModal {...options} onClose={close} />)
       },
-      openFileInfo(target: { projectId: number; fileId: number }): void {
+      openFileInfo(target: { projectId: number; fileId: number; linking?: boolean }): void {
         openModal((close) => <FileInfoModal {...target} onClose={close} />)
       },
       openMigrationWizard(): void {
@@ -342,14 +343,6 @@ function SetupScreen({
   )
 }
 
-const PROJECT_TAB_LABELS = {
-  overview: '项目概览',
-  records: '工作记录',
-  assets: '资产管理',
-  files: '文件管理',
-  settings: '项目设置'
-} as const
-
 /** 尚为占位的页面在后续任务接入 */
 function Page({
   route,
@@ -362,16 +355,10 @@ function Page({
     case 'workbench':
       return <WorkbenchPage compose={route.compose} onComposeConsumed={onComposeConsumed} />
     case 'projects':
-      return (
-        <Placeholder title="项目管理">
-          项目卡片列表（{PROJECT_STATUS_LABELS.join(' / ')}）
-        </Placeholder>
-      )
+      return <ProjectsPage />
     case 'project-detail':
       return (
-        <Placeholder title={PROJECT_TAB_LABELS[route.tab]}>
-          项目 #{route.projectId}
-        </Placeholder>
+        <ProjectDetailPage key={route.projectId} projectId={route.projectId} tab={route.tab} />
       )
     case 'reports':
       return <Placeholder title="工作报告">周报与月报</Placeholder>
