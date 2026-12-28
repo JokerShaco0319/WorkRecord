@@ -1,0 +1,203 @@
+import type { PagedResult, QuadrantIndex, TodoArchiveFilter, TodoInput, TodoItem } from '@shared/api'
+import { isDateKey } from '@shared/date'
+import type { DbManager } from '../connection'
+import { includesText } from './projectsRepo'
+
+const DEFAULT_PAGE_SIZE = 8
+
+const SELECT_SQL = `
+SELECT t.*, p.name AS project_name
+FROM todos t
+LEFT JOIN projects p ON p.id = t.project_id`
+
+interface TodoRow {
+  id: number
+  project_id: number | null
+  project_name: string | null
+  quadrant: QuadrantIndex
+  content: string
+  done: number
+  archived: number
+  archived_date: string | null
+  due_date: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+function toItem(row: TodoRow): TodoItem {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    projectName: row.project_name,
+    quadrant: row.quadrant,
+    content: row.content,
+    done: row.done === 1,
+    archived: row.archived === 1,
+    archivedDate: row.archived_date,
+    dueDate: row.due_date,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+function checkQuadrant(quadrant: number): void {
+  if (![0, 1, 2, 3].includes(quadrant)) throw new Error('象限无效')
+}
+
+export class TodosRepo {
+  constructor(private readonly dbManager: DbManager) {}
+
+  listActive(): TodoItem[] {
+    return this.query('WHERE t.archived = 0 ORDER BY t.quadrant, t.sort_order, t.id')
+  }
+
+  /** 页码从 1 开始 */
+  listArchived(filter: TodoArchiveFilter = {}): PagedResult<TodoItem> {
+    const keyword = filter.keyword?.trim()
+    const matched = this.query(
+      'WHERE t.archived = 1 ORDER BY t.archived_date DESC, t.updated_at DESC, t.id DESC'
+    ).filter(
+      (item) =>
+        (filter.projectId === undefined || item.projectId === filter.projectId) &&
+        (filter.quadrant === undefined || item.quadrant === filter.quadrant) &&
+        (!filter.month || item.archivedDate?.startsWith(filter.month)) &&
+        (!keyword || includesText(item.content, keyword) || includesText(item.projectName, keyword))
+    )
+    const page = Math.max(1, Math.trunc(filter.page ?? 1))
+    const pageSize = Math.max(1, Math.trunc(filter.pageSize ?? DEFAULT_PAGE_SIZE))
+    return {
+      items: matched.slice((page - 1) * pageSize, page * pageSize),
+      total: matched.length,
+      page,
+      pageSize
+    }
+  }
+
+  listArchiveMonths(): string[] {
+    return this.dbManager.db
+      .prepare(
+        `SELECT DISTINCT substr(archived_date, 1, 7) AS month FROM todos
+         WHERE archived = 1 AND archived_date IS NOT NULL ORDER BY month DESC`
+      )
+      .all()
+      .map((row) => String(row.month))
+  }
+
+  create(input: TodoInput): TodoItem {
+    return this.dbManager.transaction((db) => {
+      const content = this.checkInput(input)
+      const now = new Date().toISOString()
+      const { lastInsertRowid } = db
+        .prepare(
+          `INSERT INTO todos(project_id, quadrant, content, due_date, sort_order, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.projectId,
+          input.quadrant,
+          content,
+          input.dueDate ?? null,
+          this.nextSortOrder(input.quadrant),
+          now,
+          now
+        )
+      return this.require(Number(lastInsertRowid))
+    })
+  }
+
+  update(id: number, input: TodoInput): TodoItem {
+    return this.dbManager.transaction((db) => {
+      const current = this.require(id)
+      const content = this.checkInput(input)
+      db.prepare(
+        `UPDATE todos SET project_id = ?, quadrant = ?, content = ?, due_date = ?, sort_order = ?,
+           updated_at = ? WHERE id = ?`
+      ).run(
+        input.projectId,
+        input.quadrant,
+        content,
+        input.dueDate === undefined ? current.dueDate : input.dueDate,
+        input.quadrant === current.quadrant ? current.sortOrder : this.nextSortOrder(input.quadrant),
+        new Date().toISOString(),
+        id
+      )
+      return this.require(id)
+    })
+  }
+
+  toggle(id: number, done: boolean): TodoItem {
+    return this.set(id, 'done = ?', done ? 1 : 0)
+  }
+
+  moveQuadrant(id: number, quadrant: QuadrantIndex): TodoItem {
+    checkQuadrant(quadrant)
+    return this.dbManager.transaction(() => {
+      if (this.require(id).quadrant === quadrant) return this.require(id)
+      return this.set(id, 'quadrant = ?, sort_order = ?', quadrant, this.nextSortOrder(quadrant))
+    })
+  }
+
+  archive(id: number, today: string): TodoItem {
+    if (!isDateKey(today)) throw new Error('日期格式无效')
+    return this.set(id, 'archived = 1, archived_date = ?', today)
+  }
+
+  restore(id: number): TodoItem {
+    return this.dbManager.transaction(() => {
+      const { quadrant } = this.require(id)
+      return this.set(
+        id,
+        'archived = 0, archived_date = NULL, sort_order = ?',
+        this.nextSortOrder(quadrant)
+      )
+    })
+  }
+
+  remove(id: number): void {
+    const { changes } = this.dbManager.db.prepare('DELETE FROM todos WHERE id = ?').run(id)
+    if (!changes) throw new Error('待办不存在')
+  }
+
+  private query(tail: string): TodoItem[] {
+    const rows = this.dbManager.db.prepare(`${SELECT_SQL} ${tail}`).all() as unknown as TodoRow[]
+    return rows.map(toItem)
+  }
+
+  private require(id: number): TodoItem {
+    const row = this.dbManager.db.prepare(`${SELECT_SQL} WHERE t.id = ?`).get(id) as unknown as
+      | TodoRow
+      | undefined
+    if (!row) throw new Error('待办不存在')
+    return toItem(row)
+  }
+
+  private set(id: number, assignments: string, ...values: (string | number)[]): TodoItem {
+    this.dbManager.db
+      .prepare(`UPDATE todos SET ${assignments}, updated_at = ? WHERE id = ?`)
+      .run(...values, new Date().toISOString(), id)
+    return this.require(id)
+  }
+
+  private nextSortOrder(quadrant: QuadrantIndex): number {
+    const row = this.dbManager.db
+      .prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM todos WHERE quadrant = ?')
+      .get(quadrant)
+    return Number(row?.next)
+  }
+
+  private checkInput(input: TodoInput): string {
+    const content = input.content.trim()
+    if (!content) throw new Error('待办内容不能为空')
+    checkQuadrant(input.quadrant)
+    if (input.dueDate && !isDateKey(input.dueDate)) throw new Error('截止日期格式无效')
+    if (
+      input.projectId !== null &&
+      !this.dbManager.db.prepare('SELECT 1 AS found FROM projects WHERE id = ?').get(input.projectId)
+    ) {
+      throw new Error('项目不存在')
+    }
+    return content
+  }
+}
