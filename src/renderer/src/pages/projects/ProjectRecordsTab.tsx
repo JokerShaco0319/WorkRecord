@@ -6,7 +6,7 @@ import {
   formatDateKey,
   monthStartKey
 } from '@shared/date'
-import { useAppActions } from '../../navigation'
+import { errorMessage, useAppActions } from '../../navigation'
 import RecordFeed from './RecordFeed'
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日']
@@ -19,18 +19,32 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
   const [selectedDay, setSelectedDay] = useState(today)
   const projectId = project.id
 
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
     let cancelled = false
     window.api.records
       .list({ projectId })
       .then((list) => {
-        if (!cancelled) setRecords(list)
+        if (cancelled) return
+        setRecords(list)
+        setLoadError('')
       })
-      .catch(toast.error)
+      .catch((cause) => {
+        if (cancelled) return
+        setLoadError(errorMessage(cause))
+        toast.error(cause)
+      })
     return () => {
       cancelled = true
     }
-  }, [projectId, dataVersion, toast])
+  }, [projectId, dataVersion, toast, attempt])
+
+  function retry(): void {
+    setLoadError('')
+    setAttempt((value) => value + 1)
+  }
 
   const list = records ?? []
 
@@ -169,7 +183,16 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
         </div>
       </div>
 
-      {records === null ? (
+      {records === null && loadError ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="form-error" role="alert">
+            加载失败：{loadError}
+          </p>
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            重试
+          </button>
+        </div>
+      ) : records === null ? (
         <p className="hint">正在加载…</p>
       ) : calendar ? (
         renderCalendar()

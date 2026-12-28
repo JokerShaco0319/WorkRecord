@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type KeyboardEvent } from 'rea
 import type { ProjectStatus, ProjectSummary } from '@shared/api'
 import { PROJECT_STATUS_LABELS } from '@shared/icons'
 import { PageHeader } from '../../components/AppShell'
-import { useAppActions } from '../../navigation'
+import { errorMessage, useAppActions } from '../../navigation'
 
 /** 下标即 ProjectStatus */
 const STATUS_COLORS = ['#3769dd', '#ce8a38', '#9099aa'] as const
@@ -14,18 +14,32 @@ export default function ProjectsPage() {
   const [status, setStatus] = useState<ProjectStatus | undefined>(undefined)
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
 
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
     let cancelled = false
     window.api.projects
       .list({ keyword, status })
       .then((list) => {
-        if (!cancelled) setProjects(list)
+        if (cancelled) return
+        setProjects(list)
+        setLoadError('')
       })
-      .catch(toast.error)
+      .catch((cause) => {
+        if (cancelled) return
+        setLoadError(errorMessage(cause))
+        toast.error(cause)
+      })
     return () => {
       cancelled = true
     }
-  }, [keyword, status, dataVersion, toast])
+  }, [keyword, status, dataVersion, toast, attempt])
+
+  function retry(): void {
+    setLoadError('')
+    setAttempt((value) => value + 1)
+  }
 
   function open(projectId: number): void {
     navigate({ page: 'project-detail', projectId, tab: 'overview' })
@@ -72,7 +86,16 @@ export default function ProjectsPage() {
         </button>
       </div>
 
-      {projects === null ? (
+      {projects === null && loadError ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <p className="form-error" role="alert">
+            加载失败：{loadError}
+          </p>
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            重试
+          </button>
+        </div>
+      ) : projects === null ? (
         <p className="hint mt-4">正在加载…</p>
       ) : projects.length === 0 ? (
         <p className="hint mt-4">

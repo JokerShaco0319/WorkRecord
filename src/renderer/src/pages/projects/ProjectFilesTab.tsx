@@ -50,6 +50,19 @@ function subtreeIds(node: FolderNode): Set<number> {
   return new Set([node.id, ...flattenFolders(node.children).map((folder) => folder.id)])
 }
 
+/** 解析拖拽携带的文件 id，数据无效时返回空集合 */
+function parseDraggedIds(data: string): Set<number> {
+  try {
+    const value: unknown = JSON.parse(data)
+    if (Array.isArray(value) && value.every((id): id is number => typeof id === 'number')) {
+      return new Set(value)
+    }
+  } catch {
+    // 非 JSON 数据直接忽略
+  }
+  return new Set()
+}
+
 export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   const { dataVersion, notifyDataChanged, toast, openFileInfo, confirm } = useAppActions()
   const [tree, setTree] = useState<ProjectFileTree | null>(null)
@@ -216,6 +229,11 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
       onConfirm: async () => {
         try {
           await window.api.files.deleteFiles(files.map((file) => file.id))
+          setChecked((previous) => {
+            const next = new Set(previous)
+            for (const file of files) next.delete(file.id)
+            return next
+          })
           toast.show('文件已删除')
         } finally {
           // 逐个删除，中途失败时也要刷新
@@ -270,7 +288,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           dropFromSystem(droppedPaths(event.dataTransfer), targetId)
           return
         }
-        const ids = new Set<number>(JSON.parse(event.dataTransfer.getData(DRAG_TYPE)))
+        const ids = parseDraggedIds(event.dataTransfer.getData(DRAG_TYPE))
         const files = tree!.files.filter((file) => ids.has(file.id))
         void guard(() => move(files, targetId))
       }
@@ -287,7 +305,11 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
         } ${overFolder === folder.id ? 'dropping' : ''}`}
         aria-current={active ? 'true' : undefined}
         data-folder={folder.id}
-        onClick={() => selectFolder(folder.id)}
+        onClick={(event) => {
+          // 按钮位于 <summary> 内，需阻止默认行为，点目录名只选中不折叠
+          event.preventDefault()
+          selectFolder(folder.id)
+        }}
         {...folderDropHandlers(folder.id)}
       >
         {folder.name}
@@ -350,7 +372,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
               onClick={(event) => handleNameClick(event, file)}
               onDoubleClick={() => {
                 window.clearTimeout(clickTimer.current)
-                open(file)
+                if (!file.missing) open(file)
               }}
             >
               {file.name}

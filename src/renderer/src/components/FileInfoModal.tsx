@@ -93,7 +93,7 @@ export default function FileInfoModal({
     if (!startInLinking || !detail || autoLinked.current) return
     autoLinked.current = true
     void startLinking(detail.projectName)
-  })
+  }, [startInLinking, detail])
 
   if (!detail || loadError) {
     return (
