@@ -45,7 +45,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="系统设置" />
-      <div className="mt-4 flex flex-wrap gap-2.5" role="tablist" aria-label="设置分组">
+      <div className="settings-tabs" role="tablist" aria-label="设置分组">
         {TABS.map((label, index) => (
           <button
             key={label}
@@ -53,7 +53,7 @@ export default function SettingsPage() {
             role="tab"
             aria-selected={tab === index}
             data-action={`settings-tab-${index}`}
-            className={`btn ${tab === index ? '!bg-accent-soft !text-link' : ''}`}
+            className="settings-tab"
             onClick={() => {
               rememberedTab = index
               setTab(index)
@@ -63,7 +63,7 @@ export default function SettingsPage() {
           </button>
         ))}
       </div>
-      <div className="settings-grid" role="tabpanel" aria-label={TABS[tab]}>
+      <div className="settings-list" role="tabpanel" aria-label={TABS[tab]}>
         {tab === 0 && <DataTab />}
         {tab === 1 && <BackupTab />}
         {tab === 2 && <SecurityTab />}
@@ -109,11 +109,13 @@ function DataTab() {
 
   return (
     <>
-      <section className="card">
-        <h2>工作数据库</h2>
-        <p className="hint mt-1">工作记录、待办、资产与报告保存在应用托管的 SQLite 数据库中。</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <input className="input !w-auto flex-1" readOnly value={dbPath} aria-label="数据库路径" />
+      <section className="setting-row">
+        <div>
+          <h2>工作数据库</h2>
+          <p className="hint">保存工作记录、待办、资产和报告。</p>
+          <code className="setting-path">{dbPath}</code>
+        </div>
+        <div className="setting-actions">
           <button
             type="button"
             className="btn"
@@ -123,17 +125,13 @@ function DataTab() {
           </button>
         </div>
       </section>
-
-      <section className="card">
-        <h2>实体文件目录</h2>
-        <p className="hint mt-1">项目文件按「目录 / 项目名 / 子目录 / 文件」存放。</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <input
-            className="input !w-auto flex-1"
-            readOnly
-            value={settings.fileRoot ?? ''}
-            aria-label="实体文件目录"
-          />
+      <section className="setting-row">
+        <div>
+          <h2>实体文件目录</h2>
+          <p className="hint">项目文件按项目名称和子目录存放。</p>
+          <code className="setting-path">{settings.fileRoot ?? '未设置'}</code>
+        </div>
+        <div className="setting-actions">
           <button type="button" className="btn" onClick={() => void chooseRoot()}>
             选择目录
           </button>
@@ -146,18 +144,21 @@ function DataTab() {
           </button>
         </div>
       </section>
-
-      <section className="card">
-        <h2>旧版数据</h2>
-        <p className="hint mt-1">从 0.4.x 的 Markdown 工作库导入项目、记录、待办与资产，原目录保持不变。</p>
-        <button
-          type="button"
-          className="btn mt-3"
-          data-action="import-legacy"
-          onClick={openMigrationWizard}
-        >
-          导入旧版 0.4.x 工作库
-        </button>
+      <section className="setting-row">
+        <div>
+          <h2>旧版数据</h2>
+          <p className="hint">导入 0.4.x 工作库中的项目、记录、待办与资产，原目录保持不变。</p>
+        </div>
+        <div className="setting-actions">
+          <button
+            type="button"
+            className="btn"
+            data-action="import-legacy"
+            onClick={openMigrationWizard}
+          >
+            导入旧版 0.4.x 工作库
+          </button>
+        </div>
       </section>
 
       {newRoot && (
@@ -305,8 +306,9 @@ function BackupTab() {
   }
 
   return (
-    <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section>
+      <div className="setting-row">
+        <h2>备份提醒</h2>
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-1.5">
             <input
@@ -335,6 +337,9 @@ function BackupTab() {
             onBlur={() => !time && setTime(settings.backupReminderTime)}
           />
         </div>
+      </div>
+      <div className="setting-row">
+        <h2>备份历史</h2>
         <button
           type="button"
           className="btn btn-primary"
@@ -379,11 +384,13 @@ function BackupTab() {
 
 /** 当前值不在预设中时一并列出，避免下拉框显示错误的选项 */
 function NumberSelect({
+  hint,
   label,
   value,
   options,
   onChange
 }: {
+  hint?: string
   label: string
   value: number
   options: [number, string][]
@@ -393,8 +400,8 @@ function NumberSelect({
     ? options
     : [[value, value ? `${value} 秒` : '关闭'], ...options]
   return (
-    <label className="flex items-center gap-2">
-      {label}
+    <label className="setting-row">
+      <span>{label}{hint && <small className="hint block">{hint}</small>}</span>
       <select
         className="input !w-auto"
         aria-label={label}
@@ -416,26 +423,22 @@ function SecurityTab() {
 
   return (
     <>
-      <section className="card">
-        <div className="flex flex-wrap gap-4">
-          <NumberSelect
-            label="无操作自动锁定"
-            value={settings.lockSeconds}
-            options={LOCK_OPTIONS}
-            onChange={(lockSeconds) => void updateSettings({ lockSeconds }).catch(toast.error)}
-          />
-          <NumberSelect
-            label="剪贴板过期"
-            value={settings.clipboardExpirySeconds}
-            options={CLIPBOARD_OPTIONS}
-            onChange={(clipboardExpirySeconds) =>
-              void updateSettings({ clipboardExpirySeconds }).catch(toast.error)
-            }
-          />
-        </div>
-        <p className="hint mt-3">到期后仅当剪贴板内容未被替换时清除，修改时间对下次复制生效。</p>
-      </section>
-      <AssetUnlockGate>
+      <NumberSelect
+        label="无操作自动锁定"
+        value={settings.lockSeconds}
+        options={LOCK_OPTIONS}
+        onChange={(lockSeconds) => void updateSettings({ lockSeconds }).catch(toast.error)}
+      />
+      <NumberSelect
+        label="剪贴板过期"
+        hint="仅清除未被替换的内容。修改时间对下次复制生效。"
+        value={settings.clipboardExpirySeconds}
+        options={CLIPBOARD_OPTIONS}
+        onChange={(clipboardExpirySeconds) =>
+          void updateSettings({ clipboardExpirySeconds }).catch(toast.error)
+        }
+      />
+      <AssetUnlockGate panelClassName="settings-unlock">
         <SecurityActions />
       </AssetUnlockGate>
     </>
@@ -449,31 +452,44 @@ function SecurityActions() {
   const close = (): void => setDialog(null)
 
   return (
-    <section className="card">
-      <p>工作库已解锁</p>
-      <div className="mt-3 flex flex-wrap gap-2.5">
-        <button type="button" className="btn" onClick={() => setDialog('password')}>
-          修改统一密码
-        </button>
-        <button
-          type="button"
-          className="btn"
-          data-action="lock-assets"
-          onClick={() => void window.api.security.lock().catch(toast.error)}
-        >
-          立即锁定
-        </button>
-        <button type="button" className="btn" onClick={() => setDialog('inspect')}>
-          查看加密文档
-        </button>
-        <button type="button" className="btn" onClick={() => setDialog('import')}>
-          导入加密文档
-        </button>
-      </div>
+    <>
+      <section className="setting-row">
+        <div>
+          <h2>统一密码</h2>
+          <p className="hint">工作库已解锁，所有项目共用一次解锁。</p>
+        </div>
+        <div className="setting-actions">
+          <button type="button" className="btn" onClick={() => setDialog('password')}>
+            修改统一密码
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-action="lock-assets"
+            onClick={() => void window.api.security.lock().catch(toast.error)}
+          >
+            立即锁定
+          </button>
+        </div>
+      </section>
+      <section className="setting-row">
+        <div>
+          <h2>加密文档</h2>
+          <p className="hint">查看文档内容，或将资产导入指定项目。</p>
+        </div>
+        <div className="setting-actions">
+          <button type="button" className="btn" onClick={() => setDialog('inspect')}>
+            查看加密文档
+          </button>
+          <button type="button" className="btn" onClick={() => setDialog('import')}>
+            导入加密文档
+          </button>
+        </div>
+      </section>
       {dialog === 'password' && <ChangePasswordDialog onClose={close} />}
       {dialog === 'inspect' && <WrencInspectDialog onClose={close} />}
       {dialog === 'import' && <WrencImportDialog onClose={close} />}
-    </section>
+    </>
   )
 }
 
@@ -606,7 +622,7 @@ function ShortcutForm() {
   }
 
   return (
-    <form className="card grid gap-3" onSubmit={submit}>
+    <form className="shortcut-list" onSubmit={submit}>
       <h2>快捷键</h2>
       <p className="hint">点击输入框后按下组合键（Ctrl / Alt / Meta，可加 Shift，配字母、数字或空格）。</p>
       {(
@@ -615,10 +631,10 @@ function ShortcutForm() {
           ['quick', '快捷记录']
         ] as const
       ).map(([field, label]) => (
-        <label key={field} className="field">
+        <label key={field} className="setting-row">
           <span>{label}</span>
           <input
-            className="input font-mono"
+            className="input font-mono !w-[220px]"
             readOnly
             data-action={`shortcut-${field}`}
             value={keys[field]}
@@ -631,7 +647,7 @@ function ShortcutForm() {
           {error}
         </p>
       )}
-      <div className="flex flex-wrap gap-2.5">
+      <div className="setting-actions py-3">
         <button type="submit" className="btn btn-primary" disabled={busy}>
           保存快捷键
         </button>
@@ -671,38 +687,40 @@ function GeneralTab() {
     <>
       <ShortcutForm />
 
-      <section className="card grid gap-3">
+      <section>
         <h2>常规</h2>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="setting-row">
           <span>主题</span>
-          {(
-            [
-              ['light', '亮色'],
-              ['dark', '深色']
-            ] as const
-          ).map(([theme, label]) => (
-            <button
-              key={theme}
-              type="button"
-              className={`btn btn-sm ${settings.theme === theme ? '!bg-accent-soft !text-link' : ''}`}
-              aria-pressed={settings.theme === theme}
-              data-action={`settings-theme-${theme}`}
-              onClick={() => save({ theme })}
-            >
-              {label}
-            </button>
-          ))}
+          <div className="setting-actions">
+            {(
+              [
+                ['light', '亮色'],
+                ['dark', '深色']
+              ] as const
+            ).map(([theme, label]) => (
+              <button
+                key={theme}
+                type="button"
+                className={`btn btn-sm ${settings.theme === theme ? '!bg-accent-soft !text-link' : ''}`}
+                aria-pressed={settings.theme === theme}
+                data-action={`settings-theme-${theme}`}
+                onClick={() => save({ theme })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-        <label className="flex items-center gap-1.5">
+        <label className="setting-row">
+          <span>开机自动启动<small className="hint block">启动后直接进入托盘</small></span>
           <input
             type="checkbox"
             checked={settings.launchAtLogin}
             onChange={(event) => save({ launchAtLogin: event.target.checked })}
           />
-          开机自动启动
-          <small className="hint">启动后直接进入托盘</small>
         </label>
-        <div>
+        <div className="setting-row">
+          <span>开始菜单</span>
           <button
             type="button"
             className="btn"
@@ -719,32 +737,15 @@ function GeneralTab() {
         </div>
       </section>
 
-      <section className="card grid gap-3">
+      <section>
         <h2>软件更新</h2>
-        <p className="hint">
-          当前版本 v{updater.currentVersion || '—'} · 只读取公开的版本清单，不会上传本地数据
-        </p>
-        <label className="flex items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={settings.updateCheckEnabled}
-            onChange={(event) => save({ updateCheckEnabled: event.target.checked })}
-          />
-          启动时自动检查更新
-        </label>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex items-center gap-2">
-            更新源
-            <select
-              className="input !w-auto"
-              value={settings.updateSource}
-              onChange={(event) => save({ updateSource: event.target.value as UpdateSource })}
-            >
-              <option value="auto">自动</option>
-              <option value="gitcode">GitCode</option>
-              <option value="github">GitHub</option>
-            </select>
-          </label>
+        <div className="setting-row">
+          <div>
+            <span>当前版本 v{updater.currentVersion || '—'}</span>
+            <small className="hint block" role="status">
+              {updateStatus}
+            </small>
+          </div>
           <button
             type="button"
             className="btn"
@@ -754,10 +755,27 @@ function GeneralTab() {
           >
             {updater.checking ? '检查中…' : '检查更新'}
           </button>
-          <small className="hint" role="status">
-            {updateStatus}
-          </small>
         </div>
+        <label className="setting-row">
+          <span>启动时自动检查更新<small className="hint block">只读取公开的版本清单，不会上传本地数据。</small></span>
+          <input
+            type="checkbox"
+            checked={settings.updateCheckEnabled}
+            onChange={(event) => save({ updateCheckEnabled: event.target.checked })}
+          />
+        </label>
+        <label className="setting-row">
+          更新源
+          <select
+            className="input !w-auto"
+            value={settings.updateSource}
+            onChange={(event) => save({ updateSource: event.target.value as UpdateSource })}
+          >
+            <option value="auto">自动</option>
+            <option value="gitcode">GitCode</option>
+            <option value="github">GitHub</option>
+          </select>
+        </label>
       </section>
     </>
   )

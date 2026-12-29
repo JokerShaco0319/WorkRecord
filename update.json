@@ -1,11 +1,11 @@
 {
-  "version": "0.5.1",
+  "version": "0.5.2",
   "date": "2026-12-29",
-  "notes": "- 项目管理优先显示进行中的项目，组内按最近工作排序。项目设置增加暂停、继续及文件索引刷新，更新应用和托盘图标。\n- 宽屏下并排显示日报、四象限与本周时间线，项目卡片、日历、报告与设置随可用空间调整。\n- 小窗收紧导航与控件间距，资产关系图全屏时根据工具栏和详情区的实际高度分配画布空间。\n- 工作台通过 / 或拖放添加附件，回车保存。",
-  "sha256": "460f727cc502bc5e7f3e22ba0574a288dbb76da757807e09521c3f1f2914a63d",
+  "notes": "- 系统设置改为分组列表，说明与操作分列显示，目录路径可换行和复制。",
+  "sha256": "214f9d442fbf8343ca1927167f107941b5d580e2bb06c8489bd93523e4f0d4a2",
   "downloads": {
-    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.1/WorkRecord-Setup-0.5.1.exe",
-    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.1/WorkRecord-Setup-0.5.1.exe",
-    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.1/WorkRecord-Setup-0.5.1.exe"
+    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe",
+    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe",
+    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe"
   }
 }

@@ -461,6 +461,130 @@
     flex: 1 0 auto;
   }
 
+
+  .settings-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 clamp(16px, 2vw, 34px);
+    margin-top: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-tab {
+    color: var(--muted);
+    padding: 10px 2px;
+    border-bottom: 2px solid transparent;
+  }
+
+  .settings-tab:hover,
+  .settings-tab[aria-selected='true'] {
+    color: var(--link);
+  }
+
+  .settings-tab[aria-selected='true'] {
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+
+  .settings-list {
+    container-type: inline-size;
+    padding-bottom: 16px;
+  }
+
+  .settings-list > :is(form, section) > h2 {
+    margin: 22px 0 5px;
+    color: var(--link);
+    font-size: 14px;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    padding: clamp(12px, 1.65vh, 20px) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .setting-row > :first-child {
+    min-width: 0;
+  }
+
+  .setting-row h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .setting-row .hint {
+    margin-top: 4px;
+  }
+
+  .setting-path {
+    display: block;
+    margin-top: 6px;
+    font-size: 13px;
+    user-select: text;
+    overflow-wrap: anywhere;
+  }
+
+  .setting-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  .setting-row select {
+    min-width: 140px;
+  }
+
+  .settings-unlock {
+    display: grid;
+    grid-template-columns: 1fr minmax(240px, 360px);
+    gap: 6px 24px;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-list > .settings-unlock > h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 15px;
+  }
+
+  .settings-unlock form {
+    align-self: start;
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    text-align: right;
+  }
+
+  .settings-unlock :is(p, small):not(.form-error) {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .settings-unlock .form-error {
+    grid-column: 1 / -1;
+    color: var(--danger);
+  }
+
+  @container (max-width: 580px) {
+    .setting-row {
+      flex-wrap: wrap;
+    }
+
+    .settings-unlock {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+  }
+
   .settings-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr));

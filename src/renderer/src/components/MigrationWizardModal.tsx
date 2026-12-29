@@ -223,7 +223,7 @@ export default function MigrationWizardModal({
 
   return (
     <Modal
-      title={manual ? '导入旧版工作库' : '升级到 WorkRecord 0.5.1'}
+      title={manual ? '导入旧版工作库' : '升级到 WorkRecord 0.5.2'}
       onClose={dismiss}
       closable={manual}
       width={600}

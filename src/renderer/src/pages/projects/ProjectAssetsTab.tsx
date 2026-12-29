@@ -15,7 +15,13 @@ const MIN_PASSWORD_LENGTH = 8
  * 统一密码门禁：仅在已解锁时渲染 children。
  * 锁定（手动或空闲超时）时 children 整体卸载，明文状态与弹窗随之丢弃。
  */
-export function AssetUnlockGate({ children }: { children: ReactNode }) {
+export function AssetUnlockGate({
+  children,
+  panelClassName
+}: {
+  children: ReactNode
+  panelClassName?: string
+}) {
   const { dataVersion, toast } = useAppActions()
   const [status, setStatus] = useState<SecurityStatus | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -52,13 +58,15 @@ export function AssetUnlockGate({ children }: { children: ReactNode }) {
   if (loadError) return <p className="form-error">{loadError}</p>
   if (!status) return <p className="hint">正在加载…</p>
   if (status.unlocked) return <>{children}</>
-  return <UnlockPanel configured={status.configured} onUnlocked={refresh} />
+  return <UnlockPanel className={panelClassName} configured={status.configured} onUnlocked={refresh} />
 }
 
 function UnlockPanel({
+  className = 'card mx-auto my-11 max-w-[540px]',
   configured,
   onUnlocked
 }: {
+  className?: string
   configured: boolean
   onUnlocked: () => void
 }) {
@@ -80,7 +88,7 @@ function UnlockPanel({
   }
 
   return (
-    <section className="card mx-auto my-11 max-w-[540px]" data-action="asset-gate">
+    <section className={className} data-action="asset-gate">
       <h2>{configured ? '解锁资产管理' : '设置统一密码'}</h2>
       <p className="my-3.5">本次会话内所有项目共用一次解锁。</p>
       <form className="grid gap-3" onSubmit={submit}>
