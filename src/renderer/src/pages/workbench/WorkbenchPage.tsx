@@ -18,9 +18,13 @@ export default function WorkbenchPage({ compose, onComposeConsumed }: Props) {
   return (
     <>
       <PageHeader title="工作台" hint={`${formatDateKey(now)} ${weekdayCn(now)}`} />
-      <DailyComposer compose={compose} onComposeConsumed={onComposeConsumed} />
-      <TodoBoard />
-      <WeekTimeline />
+      <div className="workbench-layout">
+        <div>
+          <DailyComposer compose={compose} onComposeConsumed={onComposeConsumed} />
+          <TodoBoard />
+        </div>
+        <WeekTimeline />
+      </div>
     </>
   )
 }

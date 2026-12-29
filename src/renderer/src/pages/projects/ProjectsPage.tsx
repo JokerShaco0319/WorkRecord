@@ -20,7 +20,7 @@ export default function ProjectsPage() {
   useEffect(() => {
     let cancelled = false
     window.api.projects
-      .list({ keyword, status })
+      .list({ keyword, status, recentFirst: true })
       .then((list) => {
         if (cancelled) return
         setProjects(list)
@@ -53,7 +53,7 @@ export default function ProjectsPage() {
 
   return (
     <>
-      <PageHeader title="项目管理" />
+      <PageHeader title="项目管理" hint="进行中优先 · 按最近工作排序" />
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <input
@@ -102,7 +102,7 @@ export default function ProjectsPage() {
           {keyword.trim() || status !== undefined ? '没有匹配的项目' : '还没有项目，点击「新建项目」开始'}
         </p>
       ) : (
-        <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,275px),1fr))] gap-4">
+        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,clamp(260px,19vw,360px)),1fr))] gap-4">
           {projects.map((project) => (
             <article
               key={project.id}

@@ -74,7 +74,7 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
         ))}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 items-start gap-4 min-[980px]:grid-cols-[2fr_1fr]">
+      <div className="mt-4 grid grid-cols-1 items-start gap-4 min-[980px]:grid-cols-[minmax(0,2fr)_minmax(270px,1fr)]">
         <section className="card">
           <div className="flex items-center justify-between gap-2">
             <h2>近期工作</h2>

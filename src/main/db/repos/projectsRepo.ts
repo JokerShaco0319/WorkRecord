@@ -82,8 +82,12 @@ export class ProjectsRepo {
   constructor(private readonly dbManager: DbManager) {}
 
   list(filter: ProjectListFilter = {}): ProjectSummary[] {
+    // 仅项目管理按活跃度排列，保留其他选择器的原始顺序。
+    const order = filter.recentFirst
+      ? '(p.status = 0) DESC, l.work_date DESC, l.work_time DESC, l.id DESC, p.sort_order, p.id'
+      : 'p.sort_order, p.id'
     const rows = this.dbManager.db
-      .prepare(`${SUMMARY_SQL} ORDER BY p.sort_order, p.id`)
+      .prepare(`${SUMMARY_SQL} ORDER BY ${order}`)
       .all() as unknown as SummaryRow[]
     const keyword = filter.keyword?.trim()
     return rows

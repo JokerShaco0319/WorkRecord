@@ -132,7 +132,7 @@ export default function WeekTimeline() {
   }
 
   return (
-    <section className="card mt-6" data-action="week-timeline">
+    <section className="card mt-6 min-[1460px]:mt-4" data-action="week-timeline">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2>
           本周时间线
@@ -204,7 +204,7 @@ export default function WeekTimeline() {
         />
         <input
           type="search"
-          className="input !w-[200px]"
+          className="input !w-auto flex-[1_1_160px] max-w-[320px]"
           placeholder="搜索内容或标签"
           value={keyword}
           onChange={(event) => update({ keyword: event.target.value })}

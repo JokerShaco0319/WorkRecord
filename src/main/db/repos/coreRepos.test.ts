@@ -128,6 +128,27 @@ describe('ProjectsRepo', () => {
     expect(() => projects.update(9999, { name: 'x' })).toThrow('项目不存在')
   })
 
+  it('项目管理优先进行中，同组按工作日期、时间倒序，空项目排在组尾', () => {
+    const empty = projects.create({ name: '空项目' })
+    const paused = projects.create({ name: '暂停', status: 1 })
+    const am = projects.create({ name: '上午' })
+    const pm = projects.create({ name: '下午' })
+    const archived = projects.create({ name: '归档', status: 2 })
+    function log(id: number, date: string, time: string): void {
+      records.create({ projectId: id, date, time, content: '测试' })
+    }
+    log(pm.id, '2026-12-01', '14:00')
+    log(am.id, '2026-12-01', '09:00')
+    log(archived.id, '2026-12-03', '09:00')
+    log(paused.id, '2026-12-02', '15:00')
+    log(pm.id, '2026-11-30', '18:00')
+    const order = () => projects.list({ recentFirst: true }).map((p) => p.id)
+    expect(order()).toEqual([pm.id, am.id, empty.id, archived.id, paused.id])
+    projects.setStatus(paused.id, 0)
+    expect(order()).toEqual([paused.id, pm.id, am.id, empty.id, archived.id])
+    expect(projects.list()[0].id).toBe(empty.id)
+  })
+
   it('归档、恢复与过滤', () => {
     const a = projects.create({ name: '甲', description: '网关改造' })
     projects.create({ name: '乙' })

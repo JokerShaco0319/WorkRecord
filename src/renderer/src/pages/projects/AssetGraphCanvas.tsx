@@ -548,7 +548,7 @@ export default function AssetGraphCanvas({
 
   return (
     <section
-      className={`card mt-2 ${full ? 'fixed inset-0 z-20 !m-0 overflow-auto !rounded-none' : ''}`}
+      className={`card mt-2 ${full ? 'fixed inset-0 z-20 !m-0 flex flex-col overflow-auto !rounded-none' : ''}`}
       data-action="asset-graph"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -624,7 +624,7 @@ export default function AssetGraphCanvas({
       <div
         ref={stageRef}
         className={`relative cursor-grab touch-none overflow-hidden rounded-[9px] border border-line bg-[radial-gradient(#d2d9e6_1px,transparent_1px)] bg-size-[17px_17px] select-none active:cursor-grabbing dark:bg-[radial-gradient(#2e3a52_1px,transparent_1px)] ${
-          full ? 'h-[calc(100vh-202px)] min-h-[300px]' : 'h-[clamp(400px,56vh,740px)]'
+          full ? 'min-h-[200px] flex-1' : 'h-[max(280px,56dvh)]'
         }`}
         style={{ backgroundPosition: `${camera.x}px ${camera.y}px` }}
         data-action="asset-stage"
@@ -792,7 +792,7 @@ export default function AssetGraphCanvas({
         </div>
       </div>
 
-      <div className="mt-4 [overflow-wrap:anywhere]" data-action="asset-inspector">
+      <div className={`mt-4 [overflow-wrap:anywhere] ${full ? 'max-h-[22dvh] shrink-0 overflow-auto' : ''}`} data-action="asset-inspector">
         {active ? (
           <>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2.5">

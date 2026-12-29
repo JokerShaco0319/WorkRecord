@@ -353,7 +353,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
             onChange={(event) => toggleChecked(file.id, event.target.checked)}
           />
         </td>
-        <td className="min-w-[170px] align-top">
+        <td className="min-w-[130px] align-top">
           <div className="flex items-start gap-1.5">
             <button
               type="button"
@@ -583,9 +583,9 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
         <small className="hint">将文件拖到左侧目录移动 · 支持从电脑拖入文件</small>
       </div>
 
-      <section className="card mt-4 grid grid-cols-1 gap-5 min-[760px]:grid-cols-[190px_minmax(0,1fr)]">
+      <section className="file-browser card mt-4 grid grid-cols-1 gap-5 min-[760px]:grid-cols-[clamp(150px,15vw,300px)_minmax(0,1fr)]">
         <nav
-          className="max-h-[70vh] min-w-0 overflow-auto border-line max-[759px]:border-b max-[759px]:pb-3 min-[760px]:border-r min-[760px]:pr-3"
+          className="max-h-[max(220px,calc(100dvh-260px))] min-w-0 overflow-auto border-line max-[759px]:border-b max-[759px]:pb-3 min-[760px]:border-r min-[760px]:pr-3"
           aria-label="项目目录"
         >
           <button

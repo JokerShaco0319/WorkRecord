@@ -172,7 +172,7 @@ export default function DailyComposer({ compose, onComposeConsumed }: Props) {
             tags={labels}
             readOnly={busy}
             placeholder="记录工作…　输入 @ 或 [[ 选项目 · # 选标签 · / 选文件（Tab 补全）"
-            className="block min-h-[72px] w-full resize-y bg-transparent p-1 text-[15px] outline-none"
+            className="block min-h-[72px] min-[1460px]:min-h-[clamp(88px,12vh,180px)] w-full resize-y bg-transparent p-1 text-[15px] outline-none"
           />
         </div>
 
@@ -199,9 +199,7 @@ export default function DailyComposer({ compose, onComposeConsumed }: Props) {
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
           <small className="hint">Enter 保存 · Shift + Enter 换行</small>
-          <button type="button" className="btn-link text-[13px]" onClick={() => setPicking(true)}>
-            选择附件
-          </button>
+          <small className="hint">输入 / 选择附件 · 支持拖入文件</small>
         </div>
       </section>
 

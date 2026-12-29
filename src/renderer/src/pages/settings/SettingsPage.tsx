@@ -63,7 +63,7 @@ export default function SettingsPage() {
           </button>
         ))}
       </div>
-      <div className="mt-4 grid max-w-[820px] gap-4" role="tabpanel" aria-label={TABS[tab]}>
+      <div className="settings-grid" role="tabpanel" aria-label={TABS[tab]}>
         {tab === 0 && <DataTab />}
         {tab === 1 && <BackupTab />}
         {tab === 2 && <SecurityTab />}

@@ -75,7 +75,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
     }
 
     return (
-      <div className="grid grid-cols-1 items-start gap-4 min-[980px]:grid-cols-[1.2fr_1fr]">
+      <div className="grid grid-cols-1 items-start gap-4 min-[980px]:grid-cols-[minmax(350px,1fr)_minmax(0,1.15fr)]">
         <section className="card" data-action="record-calendar">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -116,7 +116,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
                     type="button"
                     title={cell.date}
                     aria-pressed={selected}
-                    className={`rounded-md border py-1.5 hover:bg-accent-soft ${
+                    className={`min-h-[clamp(48px,7vh,96px)] rounded-md border py-1.5 hover:bg-accent-soft ${
                       selected ? 'border-accent bg-accent-soft' : 'border-line'
                     } ${cell.inMonth ? '' : 'text-muted opacity-60'} ${
                       cell.date === today ? 'font-bold' : ''

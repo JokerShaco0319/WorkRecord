@@ -93,7 +93,7 @@ export default function TodoBoard() {
           return (
             <section
               key={quadrant}
-              className={`card min-h-[124px] !px-4 !py-3 ${overQuadrant === quadrant ? 'dropping' : ''}`}
+              className={`card min-h-[124px] min-[1460px]:min-h-[clamp(150px,20vh,300px)] !px-4 !py-3 ${overQuadrant === quadrant ? 'dropping' : ''}`}
               style={{ borderTop: `3px solid ${QUADRANT_COLORS[quadrant]}` }}
               data-quadrant={quadrant}
               onDragOver={(event) => handleDragOver(event, quadrant)}

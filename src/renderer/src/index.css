@@ -434,9 +434,100 @@
   }
 
   .app-page {
-    max-width: 1400px;
-    padding: 26px clamp(20px, 3vw, 54px) 40px;
+    width: 100%;
+    padding: clamp(16px, 2.6vh, 32px) clamp(18px, 2.5vw, 52px) 32px;
     overflow-wrap: anywhere;
+  }
+
+  .app-main,
+  .app-page > *,
+  .workbench-layout > *,
+  .settings-grid > * {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .app-page :is(select, input, textarea) {
+    max-width: 100%;
+  }
+
+  .app-page:has(> .file-browser) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  .file-browser {
+    flex: 1 0 auto;
+  }
+
+  .settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr));
+    align-items: start;
+    gap: 16px;
+    margin-top: 16px;
+  }
+
+  .report-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    margin-top: 16px;
+  }
+
+  @media (min-width: 1050px) {
+    .report-layout {
+      grid-template-columns: minmax(330px, 36%) minmax(0, 1fr);
+    }
+
+    .report-layout [data-date] {
+      min-height: clamp(36px, 5.4vh, 74px);
+    }
+  }
+
+  @media (min-width: 1460px) {
+    .workbench-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+      align-items: start;
+      gap: clamp(16px, 1.5vw, 32px);
+    }
+
+    .report-layout {
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+  }
+
+  @media (max-width: 1049px), (max-height: 680px) {
+    .card {
+      padding: 14px;
+    }
+
+    .btn {
+      padding: 5px 9px;
+    }
+
+    .app-page {
+      padding: 14px 16px 22px;
+    }
+
+    .app-sidebar {
+      padding: 14px 10px;
+    }
+
+    .side-footer {
+      padding-top: 8px;
+    }
+
+    .side-nav {
+      margin-top: 8px;
+    }
+
+    .side-btn {
+      padding: 6px 8px;
+    }
   }
 
   @media (max-width: 900px) {
@@ -452,15 +543,18 @@
       gap: 6px;
       width: auto;
       overflow: visible;
-      padding: 10px;
+      padding: 7px 10px;
     }
 
     .app-brand {
-      margin: 0 8px 0 4px;
+      font-size: 17px;
+      margin: 0 4px;
     }
 
     .app-sidebar .side-btn {
       width: auto;
+      font-size: 13px;
+      padding: 5px 7px;
       margin: 0;
     }
 
@@ -472,15 +566,9 @@
     .side-nav {
       display: flex;
       flex-wrap: wrap;
-      order: 1;
       gap: 3px;
-      width: 100%;
+      width: auto;
       margin: 0;
-    }
-
-    .side-nav .side-btn {
-      padding: 5px 10px;
-      font-size: 13px;
     }
 
     .side-footer {

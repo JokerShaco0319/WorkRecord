@@ -252,9 +252,9 @@ export default function ReportsPage({
   return (
     <>
       <PageHeader title="工作报告" hint={kind === 'weekly' ? '按周汇总' : '按月汇总'} />
-      <div className="mt-4 grid items-start gap-4 min-[1150px]:grid-cols-[minmax(335px,39%)_minmax(0,1fr)]">
+      <div className="report-layout">
         <section
-          className="card w-full justify-self-center max-[1149px]:max-w-[650px]"
+          className="card w-full"
           aria-label="报告月历"
         >
           <div className="flex flex-wrap items-center gap-2">
@@ -397,7 +397,7 @@ export default function ReportsPage({
                   <label className="field">
                     <span>汇总正文</span>
                     <textarea
-                      className="input !min-h-[320px] leading-relaxed"
+                      className="input !min-h-[clamp(200px,35vh,640px)] leading-relaxed"
                       data-action="report-auto-text"
                       readOnly={busy}
                       value={view.autoText}
@@ -408,7 +408,7 @@ export default function ReportsPage({
                   <label className="field">
                     <span>补充与计划（重新生成时保留）</span>
                     <textarea
-                      className="input !min-h-[120px] leading-relaxed"
+                      className="input !min-h-[clamp(100px,15vh,240px)] leading-relaxed"
                       data-action="report-extra-text"
                       readOnly={busy}
                       value={view.extraText}

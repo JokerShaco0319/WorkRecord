@@ -91,6 +91,7 @@ export interface MigrationResult {
 export type ProjectStatus = 0 | 1 | 2
 
 export interface ProjectListFilter {
+  recentFirst?: boolean
   keyword?: string
   /** 省略表示全部状态 */
   status?: ProjectStatus
