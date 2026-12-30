@@ -1,4 +1,5 @@
-import { shell } from 'electron'
+import { BrowserWindow, shell } from 'electron'
+import { withCaptureDialog } from '../capture'
 import { existsSync } from 'node:fs'
 import type { AppContext } from './context'
 import {
@@ -15,12 +16,12 @@ import {
 export function registerFilesIpc(context: AppContext): void {
   const { filesRepo, fileStorage, fileSync } = context
 
-  const chooseFiles = async (): Promise<string[]> => {
+  const chooseFiles = async (parent?: BrowserWindow | null): Promise<string[]> => {
     const result = await showOpenDialog(context, {
       title: '选择要导入的文件',
       buttonLabel: '导入',
       properties: ['openFile', 'multiSelections']
-    })
+    }, parent)
     return result.canceled ? [] : result.filePaths
   }
 
@@ -59,7 +60,10 @@ export function registerFilesIpc(context: AppContext): void {
     }
   )
 
-  handle('files:chooseLocalPaths', () => chooseFiles())
+  handle('files:chooseLocalPaths', (event) => {
+    const parent = event.sender ? BrowserWindow.fromWebContents(event.sender) : null
+    return withCaptureDialog(parent, () => chooseFiles(parent))
+  })
 
   handle('files:renameFile', (_event, fileId: number, name: string) =>
     fileStorage.renameFile(assertId(fileId), assertString(name, '文件名'))

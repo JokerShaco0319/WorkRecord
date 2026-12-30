@@ -237,6 +237,14 @@ function startReminders(services: AppContext): void {
     run(() => notifyDueTodos(services, formatDateKey(new Date()), showMainWindow))
   const backup = (): void => run(() => notifyBackupReminder(services, new Date(), showMainWindow))
 
+  const archive = (): void => run(() => {
+    if (services.settingsRepo.get('autoArchiveTodos', false) &&
+        services.todosRepo.autoArchive(formatDateKey(new Date()))) {
+      services.broadcastDataChanged()
+    }
+  })
+  archive()
+  setInterval(archive, 60 * 1000)
   dueTodos()
   setInterval(dueTodos, 4 * 60 * 60 * 1000)
   backup()

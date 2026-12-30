@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 import {
   applySuggestion,
   detectSuggestion,
@@ -12,7 +12,8 @@ interface Props {
   onChange: (value: string) => void
   onSubmit: () => void
   /** 输入 `/` 时调用，该字符不会写入正文 */
-  onSlashFilePicker: () => void
+  onSlashFilePicker?: () => void
+  todo?: boolean
   inputRef: RefObject<HTMLTextAreaElement | null>
   projects: string[]
   /** 仅在名称完全匹配时列出（已归档项目） */
@@ -32,6 +33,7 @@ export default function SmartTextarea({
   onChange,
   onSubmit,
   onSlashFilePicker,
+  todo,
   inputRef,
   projects,
   hiddenProjects,
@@ -53,8 +55,40 @@ export default function SmartTextarea({
   const open = !readOnly && items.length > 0
   const selected = Math.min(active, items.length - 1)
 
+  const popup = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open || !todo) return
+    const input = inputRef.current
+    const panel = popup.current
+    if (!input || !panel) return
+    function place(): void {
+      const rect = input!.getBoundingClientRect()
+      const above = rect.top - 10
+      const below = innerHeight - rect.bottom - 10
+      const up = below < 275 && above > below
+      const width = Math.min(320, Math.max(220, rect.width))
+      Object.assign(panel!.style, {
+        position: 'fixed',
+        left: Math.min(rect.left, innerWidth - width - 8) + 'px',
+        width: width + 'px',
+        marginTop: '0',
+        top: up ? 'auto' : rect.bottom + 4 + 'px',
+        bottom: up ? innerHeight - rect.top + 4 + 'px' : 'auto',
+        maxHeight: Math.max(80, up ? above : below) + 'px'
+      })
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, todo, inputRef])
+
   function sync(text: string, caret: number): void {
     let next = detectSuggestion(text, caret)
+    if (todo && next?.kind === 'tag') next = null
     if (next && sameToken(dismissed.current, next)) next = null
     if (next && sameToken(suggestion, next) && suggestion?.query === next.query) return
     setSuggestion(next)
@@ -80,7 +114,7 @@ export default function SmartTextarea({
     const native = event.nativeEvent as InputEvent
     dismissed.current = null
 
-    if (native.inputType === 'insertText' && native.data === '/' && isSlashTrigger(text, caret - 1)) {
+    if (onSlashFilePicker && native.inputType === 'insertText' && native.data === '/' && isSlashTrigger(text, caret - 1)) {
       onChange(text.slice(0, caret - 1) + text.slice(caret))
       setSuggestion(null)
       placeCaret(caret - 1)
@@ -132,8 +166,9 @@ export default function SmartTextarea({
         readOnly={readOnly}
         placeholder={placeholder}
         className={className}
-        aria-label="工作内容"
-        data-action="smart-textarea"
+        aria-label={todo ? '快速添加待办' : '工作内容'}
+        data-action={todo ? 'todo-input' : 'smart-textarea'}
+        rows={2}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
         onSelect={(event) => {
@@ -146,7 +181,7 @@ export default function SmartTextarea({
       />
 
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-full max-w-[320px] overflow-hidden rounded-lg border border-line bg-surface shadow-[var(--shadow-pop)]">
+        <div ref={popup} className="absolute flex flex-col left-0 top-full z-30 mt-1 w-full max-w-[320px] overflow-hidden rounded-lg border border-line bg-surface shadow-[var(--shadow-pop)]">
           <div className="border-b border-line px-3 py-1 text-[11px] text-muted">
             {symbol === '#' ? '标签' : '项目'}
           </div>
@@ -158,7 +193,10 @@ export default function SmartTextarea({
                   tabIndex={-1}
                   ref={
                     index === selected
-                      ? (element) => element?.scrollIntoView({ block: 'nearest' })
+                      ? (element) => {
+                          if (todo) element?.scrollIntoView({ block: 'nearest', container: 'nearest' } as ScrollIntoViewOptions)
+                          else element?.scrollIntoView({ block: 'nearest' })
+                        }
                       : undefined
                   }
                   className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${

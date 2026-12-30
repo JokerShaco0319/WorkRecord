@@ -12,6 +12,8 @@ interface FileOption {
 }
 
 export default function RecordFormModal({
+  title,
+  moveOnly,
   record,
   defaults,
   lockProject,
@@ -48,7 +50,7 @@ export default function RecordFormModal({
   useEffect(() => {
     let cancelled = false
     setProjectFiles([])
-    if (projectId === null) return
+    if (moveOnly || projectId === null) return
     window.api.files
       .listTree(projectId)
       .then((tree) => {
@@ -71,7 +73,7 @@ export default function RecordFormModal({
     return () => {
       cancelled = true
     }
-  }, [projectId, dataVersion, toast])
+  }, [projectId, dataVersion, toast, moveOnly])
 
   const listed = new Set(projectFiles.map((file) => file.id))
   const others = selected
@@ -114,20 +116,44 @@ export default function RecordFormModal({
         kind,
         progress: progress === '' ? null : Number(progress),
         content: content.trim(),
-        fileIds: selected
+        fileIds: moveOnly ? undefined : selected,
+        labels: defaults?.labels
       }
       const saved = record
         ? await window.api.records.update(record.id, input)
         : await window.api.records.create(input)
       notifyDataChanged()
-      toast.show(record ? '记录已保存' : '已补录工作记录')
+      toast.show(record || title ? '记录已保存' : '已补录工作记录')
       onClose()
       onSaved?.(saved)
     })
   }
 
+  if (record && moveOnly) {
+    return (
+      <Modal title="移动到其他项目" onClose={onClose} closable={!busy}>
+        <form className="grid gap-4" onSubmit={submit}>
+          <p className="line-clamp-3 whitespace-pre-wrap">{record.content}</p>
+          <label className="field">
+            <span>目标项目</span>
+            <ProjectSelect value={projectId} onChange={setProjectId}
+              emptyLabel="日常记录（不归属项目）" disabled={busy} />
+          </label>
+          <p className="hint">只更改记录归属。关联文件保留在原目录，仍可从记录打开。</p>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
+            <button className="btn btn-primary" disabled={busy || projectId === record.projectId}>
+              确认移动
+            </button>
+          </div>
+        </form>
+      </Modal>
+    )
+  }
+
   return (
-    <Modal title={record ? '编辑记录' : '补录工作'} onClose={onClose} width={560}>
+    <Modal title={title ?? (record ? '编辑记录' : '补录工作')} onClose={onClose} width={560}>
       <form className="grid gap-3.5" onSubmit={submit}>
         <div className="grid grid-cols-2 gap-3">
           <label className="field">

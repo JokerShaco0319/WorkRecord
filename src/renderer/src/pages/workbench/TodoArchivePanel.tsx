@@ -24,6 +24,8 @@ interface Props {
 export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
   const { dataVersion, notifyDataChanged, toast } = useAppActions()
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  const [selected, setSelected] = useState<number[]>([])
+  const [restoring, setRestoring] = useState(false)
   const [page, setPage] = useState(1)
   const [result, setResult] = useState<PagedResult<TodoItem> | null>(null)
   const [months, setMonths] = useState<string[]>([])
@@ -71,6 +73,25 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
     }
   }, [filters, page, dataVersion, toast])
 
+  useEffect(() => {
+    setSelected([])
+  }, [page, filters, dataVersion])
+
+  async function restoreSelected(): Promise<void> {
+    if (!selected.length || restoring) return
+    setRestoring(true)
+    try {
+      await window.api.todos.setArchived(selected, false)
+      toast.show(`已恢复 ${selected.length} 条待办到原象限`)
+      setSelected([])
+      notifyDataChanged()
+    } catch (cause) {
+      toast.error(cause)
+    } finally {
+      setRestoring(false)
+    }
+  }
+
   function update(patch: Partial<Filters>): void {
     setFilters((current) => ({ ...current, ...patch }))
     setPage(1)
@@ -90,7 +111,7 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
-    <section className="card mt-6" data-action="todo-archive">
+    <section className="card" data-action="todo-archive">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2>归档待办 · {archivedCount}</h2>
         <button type="button" className="btn btn-sm" onClick={onBack}>
@@ -151,21 +172,36 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
         </button>
       </div>
 
+      {result && result.items.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" disabled={restoring}
+              checked={result.items.every((todo) => selected.includes(todo.id))}
+              onChange={(e) => setSelected(e.target.checked ? result.items.map((t) => t.id) : [])} />
+            全选本页
+          </label>
+          <button type="button" className="btn btn-sm" disabled={!selected.length || restoring}
+            onClick={() => void restoreSelected()}>恢复所选 · {selected.length}</button>
+        </div>
+      )}
       <div className="mt-2">
         {result?.items.map((todo) => (
           <div
             key={todo.id}
-            className="grid grid-cols-[100px_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-line py-2"
+            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-line py-2"
           >
-            <small className="hint">{todo.archivedDate}</small>
+            <input type="checkbox" checked={selected.includes(todo.id)} disabled={restoring}
+              aria-label={'选择 ' + todo.content}
+              onChange={(e) => setSelected(e.target.checked
+                ? [...selected, todo.id] : selected.filter((id) => id !== todo.id))} />
             <div>
               <p className="whitespace-pre-wrap font-bold">{todo.content}</p>
               <small className="hint">
-                {todo.projectName ?? '个人待办'} · {QUADRANT_LABELS[todo.quadrant]} ·{' '}
+                {todo.archivedDate} · {todo.projectName ?? '个人待办'} · {QUADRANT_LABELS[todo.quadrant]} ·{' '}
                 {todo.done ? '已完成' : '未完成'}
               </small>
             </div>
-            <button type="button" className="btn btn-sm" onClick={() => void restore(todo)}>
+            <button type="button" className="btn btn-sm" disabled={restoring} onClick={() => void restore(todo)}>
               恢复
             </button>
           </div>

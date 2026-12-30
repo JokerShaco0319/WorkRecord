@@ -1,11 +1,11 @@
 {
-  "version": "0.5.2",
+  "version": "0.5.6",
   "date": "2026-12-29",
-  "notes": "- 系统设置改为分组列表，说明与操作分列显示，目录路径可换行和复制。",
-  "sha256": "214f9d442fbf8343ca1927167f107941b5d580e2bb06c8489bd93523e4f0d4a2",
+  "notes": "- 待办可追溯来源记录、防止重复转换；四象限支持行内连续添加、折叠完成项、批量归档与恢复，可选次日自动归档。",
+  "sha256": "dadbf06644372492c3e609915a556104c5a78a5398b360fcbdbe5ad9729224af",
   "downloads": {
-    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe",
-    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe",
-    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.2/WorkRecord-Setup-0.5.2.exe"
+    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.6/WorkRecord-Setup-0.5.6.exe",
+    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.6/WorkRecord-Setup-0.5.6.exe",
+    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.6/WorkRecord-Setup-0.5.6.exe"
   }
 }

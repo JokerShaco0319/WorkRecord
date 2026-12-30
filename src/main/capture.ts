@@ -2,6 +2,18 @@ import { app, BrowserWindow } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+let choosingAttachment = false
+
+export async function withCaptureDialog<T>(parent: BrowserWindow | null, choose: () => Promise<T>): Promise<T> {
+  if (!parent || parent !== captureWindow) return choose()
+  choosingAttachment = true
+  try {
+    return await choose()
+  } finally {
+    choosingAttachment = false
+  }
+}
+
 let captureWindow: BrowserWindow | null = null
 
 export function closeCapture(): void {
@@ -31,7 +43,7 @@ export function openCapture(): void {
 
   captureWindow = new BrowserWindow({
     width: 560,
-    height: 148,
+    height: 320,
     frame: false,
     resizable: false,
     alwaysOnTop: true,
@@ -47,7 +59,9 @@ export function openCapture(): void {
   })
 
   if (!process.env.WORKRECORD_CAPTURE_SHOT) {
-    captureWindow.on('blur', () => captureWindow?.hide())
+    captureWindow.on('blur', () => {
+      if (!choosingAttachment) captureWindow?.hide()
+    })
   }
   captureWindow.on('closed', () => {
     captureWindow = null
@@ -78,9 +92,9 @@ export function openCapture(): void {
           ? "input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))"
           : ''
         await captureWindow?.webContents.executeJavaScript(`(() => {
-          const input = document.querySelector('input')
+          const input = document.querySelector('textarea')
           if (!input) return
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
           setter.call(input, ${JSON.stringify(inputText)})
           input.dispatchEvent(new Event('input', { bubbles: true }))
           ${pressEnter}

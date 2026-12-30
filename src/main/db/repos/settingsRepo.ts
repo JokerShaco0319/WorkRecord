@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = {
   clipboardExpirySeconds: 20,
   shortcutSearch: 'Ctrl+K',
   shortcutQuickCapture: 'Ctrl+Shift+Space',
+  autoArchiveTodos: false,
   backupReminderEnabled: true,
   backupReminderTime: '18:00',
   updateCheckEnabled: true,

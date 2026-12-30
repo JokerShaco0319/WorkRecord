@@ -1,3 +1,5 @@
+import InlineTodo from './InlineTodo'
+import TodoDone from './TodoDone'
 import { useEffect, useState, type DragEvent } from 'react'
 import type { QuadrantIndex, TodoItem } from '@shared/api'
 import { formatDateKey, formatMonthDay } from '@shared/date'
@@ -11,7 +13,10 @@ const QUADRANTS: readonly QuadrantIndex[] = [0, 1, 2, 3]
 const DRAG_TYPE = 'application/x-workrecord-todo'
 
 export default function TodoBoard() {
-  const { dataVersion, notifyDataChanged, toast, openTodoForm } = useAppActions()
+  const { dataVersion, notifyDataChanged, toast, openTodoForm, confirm, openRecordForm } = useAppActions()
+  const [drafts, setDrafts] = useState(['', '', '', ''])
+  const [adding, setAdding] = useState<QuadrantIndex | null>(null)
+  const [completed, setCompleted] = useState<TodoItem | null>(null)
   const [todos, setTodos] = useState<TodoItem[]>([])
   const [archivedCount, setArchivedCount] = useState(0)
   const [showArchive, setShowArchive] = useState(false)
@@ -48,7 +53,10 @@ export default function TodoBoard() {
 
   function toggle(todo: TodoItem, done: boolean): void {
     setTodos((list) => list.map((item) => (item.id === todo.id ? { ...item, done } : item)))
-    void apply(window.api.todos.toggle(todo.id, done))
+    void apply(window.api.todos.toggle(todo.id, done).then((saved) => {
+      if (done) setCompleted(saved)
+      else setCompleted((last) => last?.id === todo.id ? null : last)
+    }))
   }
 
   function handleDragOver(event: DragEvent, quadrant: QuadrantIndex): void {
@@ -73,23 +81,107 @@ export default function TodoBoard() {
   }
 
   const today = formatDateKey(new Date())
+  const doneIds = todos.filter((todo) => todo.done).map((todo) => todo.id)
+
+  function archiveCompleted(): void {
+    confirm({
+      title: '归档已完成待办',
+      message: `将四个象限的 ${doneIds.length} 条已完成待办移入归档？可从归档列表恢复。`,
+      confirmLabel: '确认归档',
+      onConfirm: async () => {
+        await window.api.todos.setArchived(doneIds, true)
+        setCompleted(null)
+        notifyDataChanged()
+        toast.show(`已归档 ${doneIds.length} 条待办`)
+      }
+    })
+  }
+
+  function renderItem(todo: TodoItem) {
+    return (
+      <div
+        key={todo.id}
+        data-todo={todo.id}
+        className="cursor-grab pt-2"
+        draggable
+        onDragStart={(event) => {
+          event.dataTransfer.setData(DRAG_TYPE, String(todo.id))
+          event.dataTransfer.effectAllowed = 'move'
+        }}
+        onDragEnd={() => setOverQuadrant(null)}
+      >
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-1.5 shrink-0"
+            checked={todo.done}
+            onChange={(event) => toggle(todo, event.target.checked)}
+          />
+          <span
+            className={`min-w-0 whitespace-pre-wrap ${todo.done ? 'text-muted line-through' : ''}`}
+          >
+            {todo.content}
+          </span>
+        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2 pl-[21px]">
+          <small className="hint">
+            {todo.projectName ?? '个人待办'}
+            {todo.completedDate && <span> · {formatMonthDay(todo.completedDate)} 完成</span>}
+            {todo.sourceRecordId && (
+              <button type="button" className="btn-link ml-1"
+                onClick={() => void window.api.records.get(todo.sourceRecordId!)
+                  .then((record) => openRecordForm({ record })).catch(toast.error)}>
+                来源记录
+              </button>
+            )}
+            {!todo.done && todo.dueDate && (
+              <span className={todo.dueDate < today ? 'text-danger' : ''}>
+                　截止 {formatMonthDay(todo.dueDate)}
+              </span>
+            )}
+          </small>
+          <span className="flex gap-1 text-[13px]">
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => void apply(window.api.todos.archive(todo.id), '待办已归档')}
+            >
+              归档
+            </button>
+            <button type="button" className="btn-link" onClick={() => openTodoForm({ todo })}>
+              编辑
+            </button>
+          </span>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <section className="mt-6" data-action="todo-board">
+    <section data-action="todo-board">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2>四象限待办</h2>
         <button type="button" className="btn btn-sm" onClick={() => setShowArchive(true)}>
           已归档 · {archivedCount}
         </button>
-        <small className="hint">拖动待办可更换象限</small>
+        {doneIds.length > 0 && (
+          <button type="button" className="btn-link text-[13px]" onClick={archiveCompleted}>
+            归档已完成 · {doneIds.length}
+          </button>
+        )}
         <button type="button" className="btn btn-primary" onClick={() => openTodoForm()}>
           ＋ 新建待办
         </button>
       </div>
 
+      {completed && todos.some((t) => t.id === completed.id && t.done) && (
+        <TodoDone todo={completed} dismiss={() => setCompleted(null)} />
+      )}
       <div className="mt-3 grid grid-cols-1 gap-3 min-[760px]:grid-cols-2">
         {QUADRANTS.map((quadrant) => {
           const list = todos.filter((todo) => todo.quadrant === quadrant)
+          const finished = list.filter((t) => t.done).sort((a, b) =>
+            (b.completedDate ?? '').localeCompare(a.completedDate ?? '') || b.id - a.id)
           return (
             <section
               key={quadrant}
@@ -109,61 +201,33 @@ export default function TodoBoard() {
                 <button
                   type="button"
                   className="btn-link text-[13px]"
-                  onClick={() => openTodoForm({ defaults: { quadrant } })}
+                  aria-expanded={adding === quadrant}
+                  onClick={() => setAdding(adding === quadrant ? null : quadrant)}
                 >
-                  ＋ 添加
+                  {adding === quadrant ? '收起' : drafts[quadrant] ? '继续输入' : '＋ 添加'}
                 </button>
               </div>
 
-              {list.map((todo) => (
-                <div
-                  key={todo.id}
-                  className="cursor-grab pt-2"
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData(DRAG_TYPE, String(todo.id))
-                    event.dataTransfer.effectAllowed = 'move'
-                  }}
-                  onDragEnd={() => setOverQuadrant(null)}
-                >
-                  <label className="flex items-start gap-2">
-                    <input
-                      type="checkbox"
-                      className="mt-1.5 shrink-0"
-                      checked={todo.done}
-                      onChange={(event) => toggle(todo, event.target.checked)}
-                    />
-                    <span
-                      className={`min-w-0 whitespace-pre-wrap ${todo.done ? 'text-muted line-through' : ''}`}
-                    >
-                      {todo.content}
-                    </span>
-                  </label>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-[21px]">
-                    <small className="hint">
-                      {todo.projectName ?? '个人待办'}
-                      {todo.dueDate && (
-                        <span className={!todo.done && todo.dueDate < today ? 'text-danger' : ''}>
-                          　截止 {formatMonthDay(todo.dueDate)}
-                        </span>
-                      )}
-                    </small>
-                    <span className="flex gap-1 text-[13px]">
-                      <button
-                        type="button"
-                        className="btn-link"
-                        onClick={() => void apply(window.api.todos.archive(todo.id), '待办已归档')}
-                      >
-                        归档
-                      </button>
-                      <button type="button" className="btn-link" onClick={() => openTodoForm({ todo })}>
-                        编辑
-                      </button>
-                    </span>
-                  </div>
-                </div>
-              ))}
-              {list.length === 0 && <p className="hint mt-2">暂无待办</p>}
+              {adding === quadrant && (
+                <InlineTodo
+                  quadrant={quadrant}
+                  text={drafts[quadrant]}
+                  setText={(value) => setDrafts((current) =>
+                    current.map((item, index) => index === quadrant ? value : item)
+                  )}
+                  close={() => setAdding(null)}
+                />
+              )}
+              {list.filter((todo) => !todo.done).map(renderItem)}
+              {finished.length > 0 && (
+                <details className="mt-2 border-t border-line pt-2" data-action="completed-todos">
+                  <summary className="cursor-pointer text-[13px] text-muted">
+                    已完成 {finished.length} · 今天 {finished.filter((t) => t.completedDate === today).length}
+                  </summary>
+                  {finished.map(renderItem)}
+                </details>
+              )}
+              {list.length === 0 && adding !== quadrant && <p className="hint mt-2">暂无待办</p>}
             </section>
           )
         })}

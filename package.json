@@ -1,7 +1,7 @@
 {
   "name": "workrecord",
   "productName": "WorkRecord",
-  "version": "0.5.2",
+  "version": "0.5.6",
   "description": "本地工作记录、待办与项目管理",
   "author": "WorkRecord",
   "main": "./out/main/index.js",

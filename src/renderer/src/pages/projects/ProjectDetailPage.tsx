@@ -86,14 +86,14 @@ export default function ProjectDetailPage({
   return (
     <>
       <PageHeader title={project.name} hint={PROJECT_STATUS_LABELS[project.status]} />
-      <div className="mt-4 mb-5 flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-3.5">
+      <div className={`settings-tabs items-center justify-between ${tab === 'settings' ? '' : 'mb-5'}`}>
         {back}
-        <nav className="flex flex-wrap gap-1.5" aria-label="项目标签页">
+        <nav className="flex flex-wrap gap-x-[inherit]" aria-label="项目标签页">
           {TABS.map((item) => (
             <button
               key={item.tab}
               type="button"
-              className={`btn ${tab === item.tab ? 'btn-primary' : ''}`}
+              className="settings-tab"
               data-action={`tab-${item.tab}`}
               aria-current={tab === item.tab ? 'page' : undefined}
               onClick={() => navigate({ page: 'project-detail', projectId, tab: item.tab })}

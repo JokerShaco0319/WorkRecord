@@ -88,7 +88,7 @@ export default function AppShell({ route, toast, children }: Props) {
           >
             {dark ? '☀　浅色模式' : '☾　深色模式'}
           </button>
-          <span className="side-version">个人工作库 · {currentVersion || '0.5.2'}</span>
+          <span className="side-version">个人工作库 · {currentVersion || '0.5.6'}</span>
         </footer>
       </aside>
 

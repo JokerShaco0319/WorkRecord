@@ -12,6 +12,8 @@ export function registerRecordsIpc(context: AppContext): void {
     return record
   }
 
+  handle('records:get', (_event, id: number) => requireRecord(id))
+
   handle('records:list', (_event, filter?: WorkRecordFilter) => recordsRepo.list(filter))
 
   handle('records:create', async (_event, input: WorkRecordInput) => {

@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import TodoDone from '../workbench/TodoDone'
 import type { ProjectOverview, TodoItem } from '@shared/api'
 import { formatDateKey, formatMonthDay } from '@shared/date'
 import { QUADRANT_LABELS } from '@shared/icons'
@@ -7,6 +9,7 @@ import RecordFeed from './RecordFeed'
 export default function ProjectOverviewTab({ overview }: { overview: ProjectOverview }) {
   const { navigate, notifyDataChanged, toast, openRecordForm, openTodoForm } = useAppActions()
   const { project, recentRecords, openTodos } = overview
+  const [completed, setCompleted] = useState<TodoItem | null>(null)
   const today = formatDateKey(new Date())
 
   const shortcuts: { tab: ProjectTab; label: string; count: number }[] = [
@@ -29,7 +32,7 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
   async function complete(todo: TodoItem): Promise<void> {
     try {
       await window.api.todos.toggle(todo.id, true)
-      toast.show('待办已完成')
+      setCompleted(todo)
     } catch (cause) {
       toast.error(cause)
     } finally {
@@ -102,6 +105,7 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
               ＋ 待办
             </button>
           </div>
+          {completed && <TodoDone todo={completed} dismiss={() => setCompleted(null)} />}
           {openTodos.map((todo) => (
             <div key={todo.id} className="border-b border-line py-2.5" data-todo={todo.id}>
               <small className="hint">

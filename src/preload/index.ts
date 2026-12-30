@@ -40,6 +40,7 @@ const api: WorkRecordApi = {
     setStatus: (projectId, status) => invoke('projects:setStatus', projectId, status)
   },
   records: {
+    get: (id) => invoke('records:get', id),
     list: (filter) => invoke('records:list', filter),
     create: (input) => invoke('records:create', input),
     update: (recordId, input) => invoke('records:update', recordId, input),
@@ -48,6 +49,8 @@ const api: WorkRecordApi = {
     addAttachments: (recordId, paths) => invoke('records:addAttachments', recordId, paths)
   },
   todos: {
+    bySource: (id) => invoke('todos:bySource', id),
+    setArchived: (ids, archived) => invoke('todos:setArchived', ids, archived),
     listActive: () => invoke('todos:listActive'),
     listArchived: (filter) => invoke('todos:listArchived', filter),
     listArchiveMonths: () => invoke('todos:listArchiveMonths'),

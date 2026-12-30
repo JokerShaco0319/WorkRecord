@@ -1,5 +1,5 @@
 import type { PagedResult, QuadrantIndex, TodoArchiveFilter, TodoInput, TodoItem } from '@shared/api'
-import { isDateKey } from '@shared/date'
+import { formatDateKey, isDateKey } from '@shared/date'
 import type { DbManager } from '../connection'
 import { includesText } from './projectsRepo'
 
@@ -11,6 +11,8 @@ FROM todos t
 LEFT JOIN projects p ON p.id = t.project_id`
 
 interface TodoRow {
+  source_record_id: number | null
+  completed_date: string | null
   id: number
   project_id: number | null
   project_name: string | null
@@ -28,6 +30,8 @@ interface TodoRow {
 function toItem(row: TodoRow): TodoItem {
   return {
     id: row.id,
+    sourceRecordId: row.source_record_id,
+    completedDate: row.completed_date,
     projectId: row.project_id,
     projectName: row.project_name,
     quadrant: row.quadrant,
@@ -85,16 +89,28 @@ export class TodosRepo {
       .map((row) => String(row.month))
   }
 
+  bySource(id: number): TodoItem | null {
+    const row = this.dbManager.db.prepare(`${SELECT_SQL} WHERE t.source_record_id = ?`).get(id)
+    return row ? toItem(row as unknown as TodoRow) : null
+  }
+
   create(input: TodoInput): TodoItem {
     return this.dbManager.transaction((db) => {
       const content = this.checkInput(input)
+      if (input.sourceRecordId != null) {
+        if (!db.prepare('SELECT 1 FROM work_records WHERE id = ?').get(input.sourceRecordId)) {
+          throw new Error('来源记录已不存在')
+        }
+        if (this.bySource(input.sourceRecordId)) throw new Error('该记录已转为待办，请打开已有待办')
+      }
       const now = new Date().toISOString()
       const { lastInsertRowid } = db
         .prepare(
-          `INSERT INTO todos(project_id, quadrant, content, due_date, sort_order, created_at, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO todos(source_record_id, project_id, quadrant, content, due_date, sort_order, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
+          input.sourceRecordId ?? null,
           input.projectId,
           input.quadrant,
           content,
@@ -127,8 +143,33 @@ export class TodosRepo {
     })
   }
 
-  toggle(id: number, done: boolean): TodoItem {
-    return this.set(id, 'done = ?', done ? 1 : 0)
+  toggle(id: number, done: boolean, today = formatDateKey(new Date())): TodoItem {
+    if (!isDateKey(today)) throw new Error('日期格式无效')
+    const current = this.require(id)
+    if (current.done === done) return current
+    return this.set(id, 'done = ?, completed_date = ?, keep_visible = 0', done ? 1 : 0, done ? today : null)
+  }
+
+  autoArchive(today: string): number {
+    if (!isDateKey(today)) throw new Error('日期格式无效')
+    const result = this.dbManager.db.prepare(
+      `UPDATE todos SET archived = 1, archived_date = ?, updated_at = ?
+       WHERE archived = 0 AND done = 1 AND keep_visible = 0 AND completed_date < ?`
+    ).run(today, new Date().toISOString(), today)
+    return Number(result.changes)
+  }
+
+  setArchived(ids: number[], archived: boolean, today: string): void {
+    this.dbManager.transaction(() => {
+      for (const id of new Set(ids)) {
+        const item = this.require(id)
+        if (item.archived === archived) continue
+        if (archived) {
+          if (!item.done) throw new Error('批量归档仅适用于已完成的待办')
+          this.archive(id, today)
+        } else this.restore(id)
+      }
+    })
   }
 
   moveQuadrant(id: number, quadrant: QuadrantIndex): TodoItem {
@@ -149,7 +190,7 @@ export class TodosRepo {
       const { quadrant } = this.require(id)
       return this.set(
         id,
-        'archived = 0, archived_date = NULL, sort_order = ?',
+        'archived = 0, archived_date = NULL, keep_visible = 1, sort_order = ?',
         this.nextSortOrder(quadrant)
       )
     })
@@ -173,7 +214,7 @@ export class TodosRepo {
     return toItem(row)
   }
 
-  private set(id: number, assignments: string, ...values: (string | number)[]): TodoItem {
+  private set(id: number, assignments: string, ...values: (string | number | null)[]): TodoItem {
     this.dbManager.db
       .prepare(`UPDATE todos SET ${assignments}, updated_at = ? WHERE id = ?`)
       .run(...values, new Date().toISOString(), id)

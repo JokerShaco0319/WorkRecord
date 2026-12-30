@@ -1,296 +1,202 @@
-import { useEffect, useState, type DragEvent } from 'react'
+import { useEffect, useState } from 'react'
 import type { ProjectSummary, WorkRecordItem } from '@shared/api'
-import { formatDateKey, weekEndKey, weekStartKey } from '@shared/date'
+import { addDaysKey, formatDateKey, weekEndKey, weekStartKey } from '@shared/date'
 import { WORK_KINDS } from '@shared/icons'
+import Modal from '../../components/Modal'
 import { useAppActions } from '../../navigation'
-import { droppedPaths, isFileDrag } from './fileDrop'
+import RecordFeed from '../projects/RecordFeed'
 
 interface Filters {
-  /** 'all' 全部项目，'none' 未归属项目，其余为项目 id */
   project: string
-  /** 空字符串表示全部类型 */
   kind: string
+  keyword: string
+  label: string
+  attachment: string
   start: string
   end: string
-  keyword: string
 }
 
-const EMPTY_FILTERS: Filters = { project: 'all', kind: '', start: '', end: '', keyword: '' }
+const EMPTY: Filters = {
+  project: '', kind: '', keyword: '', label: '', attachment: '', start: '', end: ''
+}
 
 export default function WeekTimeline() {
-  const { dataVersion, notifyDataChanged, toast, openRecordForm, openFileInfo, confirm } =
-    useAppActions()
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  const [history, setHistory] = useState<Filters | null>(null)
+  return (
+    <section className="card" data-action="week-timeline">
+      <Timeline onHistory={setHistory} />
+      {history && (
+        <Modal title="历史记录" width={860} onClose={() => setHistory(null)} dataAction="history">
+          <Timeline initial={history} />
+        </Modal>
+      )}
+    </section>
+  )
+}
+
+function Timeline({ initial, onHistory }: {
+  initial?: Filters
+  onHistory?: (filters: Filters) => void
+}) {
+  const { dataVersion, toast, openRecordForm } = useAppActions()
+  const [filters, setFilters] = useState(initial ?? EMPTY)
+  const [showFilters, setShowFilters] = useState(!!initial)
   const [records, setRecords] = useState<WorkRecordItem[] | null>(null)
   const [projects, setProjects] = useState<ProjectSummary[]>([])
-  const [dropId, setDropId] = useState<number | null>(null)
-
+  const [labels, setLabels] = useState<string[]>([])
+  const [error, setError] = useState(false)
+  const [limit, setLimit] = useState(100)
   const today = formatDateKey(new Date())
-  const weekStart = weekStartKey(today)
-  const weekEnd = weekEndKey(today)
-  // 跨周后上一周的日期条件自动失效
-  const inWeek = (date: string): string => (date >= weekStart && date <= weekEnd ? date : '')
-  const start = inWeek(filters.start)
-  const end = inWeek(filters.end)
-  const badRange = start !== '' && end !== '' && start > end
-  const { project, kind, keyword } = filters
+  const yesterday = addDaysKey(today, -1)
+  const monday = weekStartKey(today)
+  const sunday = weekEndKey(today)
+  const { project, kind, label, keyword, attachment } = filters
+  const projectId = project === 'none' ? null : project ? Number(project) : undefined
+  const within = (date: string) => (initial || (date >= monday && date <= sunday)) ? date : ''
+  const start = within(filters.start)
+  const end = within(filters.end)
+  const from = start || (initial ? undefined : monday)
+  const to = end || (initial ? undefined : sunday)
+  const invalid = Boolean(from && to && from > to)
 
   useEffect(() => {
     let cancelled = false
-    window.api.projects
-      .list()
-      .then((list) => {
-        if (!cancelled) setProjects(list)
+    Promise.all([window.api.projects.list(), window.api.records.listLabels()])
+      .then(([items, tags]) => {
+        if (!cancelled) {
+          setProjects(items)
+          setLabels(tags)
+        }
       })
       .catch(toast.error)
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [dataVersion, toast])
 
   useEffect(() => {
+    if (invalid) return
     let cancelled = false
-    window.api.records
-      .list({
-        projectId: project === 'all' ? undefined : project === 'none' ? null : Number(project),
-        kind: kind || undefined,
-        dateFrom: start || weekStart,
-        dateTo: end || weekEnd,
-        keyword
-      })
-      .then((list) => {
-        if (!cancelled) setRecords(list)
-      })
-      .catch(toast.error)
-    return () => {
-      cancelled = true
-    }
-  }, [project, kind, keyword, start, end, weekStart, weekEnd, dataVersion, toast])
+    setError(false)
+    window.api.records.list({
+      projectId,
+      kind: kind || undefined,
+      label: label || undefined,
+      keyword,
+      dateFrom: from,
+      dateTo: to,
+      hasFiles: attachment ? attachment === 'yes' : undefined,
+      limit: limit + 1
+    }).then((items) => {
+      if (!cancelled) setRecords(items)
+    }).catch((cause) => {
+      if (!cancelled) {
+        setError(true)
+        toast.error(cause)
+      }
+    })
+    return () => { cancelled = true }
+  }, [dataVersion, projectId, kind, label, keyword, from, to, invalid, attachment, limit, toast])
 
   function update(patch: Partial<Filters>): void {
+    setLimit(100)
     setFilters((current) => ({ ...current, ...patch }))
   }
 
-  async function addAttachments(recordId: number, paths: string[]): Promise<void> {
-    if (paths.length === 0) return
-    try {
-      await window.api.records.addAttachments(recordId, paths)
-      notifyDataChanged()
-      toast.show('附件已添加')
-    } catch (cause) {
-      toast.error(cause)
-    }
+  function day(date: string): void {
+    if (onHistory && date < monday) onHistory({ ...filters, start: date, end: date })
+    else update({ start: date, end: date })
   }
 
-  async function chooseAttachments(recordId: number): Promise<void> {
-    try {
-      await addAttachments(recordId, await window.api.files.chooseLocalPaths())
-    } catch (cause) {
-      toast.error(cause)
-    }
-  }
-
-  function remove(record: WorkRecordItem): void {
-    confirm({
-      title: '删除工作记录',
-      message: (
-        <>
-          <p className="whitespace-pre-wrap">{record.content}</p>
-          <p className="hint mt-2">同时解除这条记录的文件关联，保留原文件。</p>
-        </>
-      ),
-      confirmLabel: '确认删除',
-      danger: true,
-      onConfirm: async () => {
-        await window.api.records.remove(record.id)
-        notifyDataChanged()
-        toast.show('记录已删除')
-      }
-    })
-  }
-
-  function handleDragOver(event: DragEvent, recordId: number): void {
-    if (!isFileDrag(event.dataTransfer)) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'copy'
-    setDropId(recordId)
-  }
-
-  function handleDrop(event: DragEvent, recordId: number): void {
-    if (!isFileDrag(event.dataTransfer)) return
-    event.preventDefault()
-    setDropId(null)
-    void addAttachments(recordId, droppedPaths(event.dataTransfer))
-  }
-
-  const list = badRange ? [] : (records ?? [])
-  const days = new Map<string, WorkRecordItem[]>()
-  for (const record of list) {
-    const day = days.get(record.date)
-    if (day) day.push(record)
-    else days.set(record.date, [record])
-  }
-
+  const chips: [string, Partial<Filters>][] = []
+  if (project) chips.push([projectId === null ? '未归属项目' :
+    projects.find((p) => p.id === projectId)?.name ?? '指定项目', { project: '' }])
+  if (kind) chips.push([kind, { kind: '' }])
+  if (label) chips.push(['#' + label, { label: '' }])
+  if (keyword) chips.push(['搜索 · ' + keyword, { keyword: '' }])
+  if (attachment) chips.push([attachment === 'yes' ? '有附件' : '无附件', { attachment: '' }])
+  if (start || end) chips.push([
+    start === end ? start : (start || '最早') + ' 至 ' + (end || '最近'),
+    { start: '', end: '' }
+  ])
+  const list = records?.slice(0, limit) ?? []
+  const more = !!records && records.length > limit
   return (
-    <section className="card mt-6 min-[1460px]:mt-4" data-action="week-timeline">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <h2>
-          本周时间线
-          <small className="hint ml-3 font-normal">
-            {weekStart} 至 {weekEnd} · {list.length} 条
-          </small>
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto">{initial ? '查询结果' : '本周时间线'}
+          <small className="hint ml-2 font-normal">{invalid || error ? '—' : list.length}{more && '+'} 条</small>
         </h2>
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            openRecordForm(
-              project === 'all' || project === 'none'
-                ? undefined
-                : { defaults: { projectId: Number(project) } }
-            )
-          }
-        >
-          ＋ 补录工作
-        </button>
+        {onHistory && (
+          <button type="button" className="btn-link text-sm"
+            onClick={() => onHistory({ ...filters, start: addDaysKey(today, -29), end: today })}>
+            历史记录
+          </button>
+        )}
+        <button type="button" className="btn btn-sm" aria-expanded={showFilters}
+          onClick={() => setShowFilters(!showFilters)}>{showFilters ? '收起筛选' : '筛选'}</button>
+        <button type="button" className="btn btn-sm" onClick={() =>
+          openRecordForm({ defaults: { projectId, date: start && start === end ? start : undefined } })
+        }>＋ 补录工作</button>
       </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-[13px]">
-        <select
-          className="input !w-auto max-w-[190px]"
-          aria-label="项目范围"
-          value={project}
-          onChange={(event) => update({ project: event.target.value })}
-        >
-          <option value="all">全部项目</option>
-          <option value="none">未归属项目</option>
-          {projects.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className="input !w-auto"
-          aria-label="工作类型"
-          value={kind}
-          onChange={(event) => update({ kind: event.target.value })}
-        >
-          <option value="">全部类型</option>
-          {WORK_KINDS.map((item) => (
-            <option key={item} value={item}>
-              {item}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          className="input !w-auto"
-          aria-label="开始日期"
-          min={weekStart}
-          max={weekEnd}
-          value={start}
-          onChange={(event) => update({ start: event.target.value })}
-        />
-        <span className="hint">至</span>
-        <input
-          type="date"
-          className="input !w-auto"
-          aria-label="结束日期"
-          min={weekStart}
-          max={weekEnd}
-          value={end}
-          onChange={(event) => update({ end: event.target.value })}
-        />
-        <input
-          type="search"
-          className="input !w-auto flex-[1_1_160px] max-w-[320px]"
-          placeholder="搜索内容或标签"
-          value={keyword}
-          onChange={(event) => update({ keyword: event.target.value })}
-        />
-        <button type="button" className="btn" onClick={() => setFilters(EMPTY_FILTERS)}>
-          重置
-        </button>
+      <div className="mt-2 flex flex-wrap items-center gap-1 text-sm">
+        <button type="button" className="period-btn" aria-pressed={start === today && end === today}
+          onClick={() => day(today)}>今天</button>
+        <button type="button" className="period-btn" aria-pressed={start === yesterday && end === yesterday}
+          onClick={() => day(yesterday)}>昨天</button>
+        <button type="button" className="period-btn" aria-pressed={from === monday && to === sunday}
+          onClick={() => update({ start: initial ? monday : '', end: initial ? sunday : '' })}>本周</button>
+        {!initial && <small className="hint ml-auto">{monday.slice(5)} 至 {sunday.slice(5)}</small>}
       </div>
-
-      {badRange ? (
-        <p className="form-error mt-4">结束日期须晚于或等于开始日期</p>
-      ) : records === null ? (
-        <p className="hint mt-4">正在加载…</p>
-      ) : list.length === 0 ? (
-        <p className="hint mt-4">暂无匹配记录</p>
-      ) : (
-        <div className="mt-4 ml-2 border-l-2 border-line pl-6">
-          {[...days].map(([date, items]) => (
-            <div key={date}>
-              <h3 className="relative mt-4 mb-1 first:mt-0">
-                <span className="absolute top-1.5 -left-[31px] size-3 rounded-full border-2 border-surface bg-[#4464ce]" />
-                {date === today && '今天　'}
-                {date}
-              </h3>
-              {items.map((record) => (
-                <div
-                  key={record.id}
-                  className={`rounded-md border-b border-line px-2 py-3 ${dropId === record.id ? 'dropping' : ''}`}
-                  data-record={record.id}
-                  onDragOver={(event) => handleDragOver(event, record.id)}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                      setDropId(null)
-                    }
-                  }}
-                  onDrop={(event) => handleDrop(event, record.id)}
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <small className="hint">{record.time}</small>
-                    <span className="tag">{record.projectName ?? '日常'}</span>
-                    <small className="hint">
-                      {record.kind}
-                      {record.progress !== null && `　${record.progress}%`}
-                    </small>
-                    <span className="ml-auto flex flex-wrap gap-1 text-[13px]">
-                      <button
-                        type="button"
-                        className="btn-link"
-                        onClick={() => void chooseAttachments(record.id)}
-                      >
-                        ＋ 附件
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-link"
-                        onClick={() => openRecordForm({ record })}
-                      >
-                        编辑
-                      </button>
-                      <button type="button" className="btn-link" onClick={() => remove(record)}>
-                        删除
-                      </button>
-                    </span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap">{record.content}</p>
-                  {record.files.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {record.files.map((file) => (
-                        <button
-                          key={file.id}
-                          type="button"
-                          className={`tag max-w-full truncate ${file.missing ? 'line-through opacity-60' : ''}`}
-                          title={file.missing ? '文件已移走或缺失' : `${file.projectName} / ${file.relPath}`}
-                          onClick={() => openFileInfo({ projectId: file.projectId, fileId: file.id })}
-                        >
-                          ↗ {file.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
+      {showFilters && (
+        <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,145px),1fr))] gap-2 text-[13px]">
+          <input type="search" className="input" aria-label="搜索工作记录" placeholder="搜索内容或标签"
+            value={keyword} onChange={(e) => update({ keyword: e.target.value })} />
+          <select className="input" aria-label="项目范围" value={project}
+            onChange={(e) => update({ project: e.target.value })}>
+            <option value="">全部项目</option>
+            <option value="none">未归属项目</option>
+            {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          <select className="input" aria-label="工作标签" value={label}
+            onChange={(e) => update({ label: e.target.value })}>
+            <option value="">全部标签</option>
+            {labels.map((item) => <option key={item} value={item}>#{item}</option>)}
+          </select>
+          <select className="input" aria-label="工作类型" value={kind}
+            onChange={(e) => update({ kind: e.target.value })}>
+            <option value="">全部类型</option>
+            {WORK_KINDS.map((item) => <option key={item}>{item}</option>)}
+          </select>
+          <select className="input" aria-label="附件状态" value={attachment}
+            onChange={(e) => update({ attachment: e.target.value })}>
+            <option value="">全部附件状态</option>
+            <option value="yes">有附件</option>
+            <option value="no">无附件</option>
+          </select>
+          <input className="input" type="date" aria-label="开始日期" title="开始日期"
+            min={initial ? undefined : monday} max={initial ? undefined : sunday}
+            value={start} onChange={(e) => update({ start: e.target.value })} />
+          <input className="input" type="date" aria-label="结束日期" title="结束日期"
+            min={initial ? undefined : monday} max={initial ? undefined : sunday}
+            value={end} onChange={(e) => update({ end: e.target.value })} />
         </div>
       )}
-    </section>
+      {chips.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {chips.map(([text, reset]) => (
+            <button type="button" key={Object.keys(reset)[0]} className="tag max-w-full truncate"
+              title={'移除条件 ' + text} onClick={() => update(reset)}>{text} ×</button>
+          ))}
+          <button type="button" className="btn-link text-xs" onClick={() => update(EMPTY)}>清空筛选</button>
+        </div>
+      )}
+      {invalid ? <p className="form-error mt-3">结束日期不能早于开始日期</p>
+        : error ? <p className="form-error mt-3">无法加载工作记录</p>
+        : !records ? <p className="hint mt-3">正在加载…</p>
+        : !list.length ? <p className="hint mt-3">{chips.length ? '暂无匹配记录' : '暂无工作记录'}</p>
+        : <RecordFeed records={list} editable showProject onLabel={(value) => update({ label: value })} />}
+      {!invalid && !error && more && (
+        <button type="button" className="btn mt-3 w-full" onClick={() => setLimit(limit + 100)}>加载更多记录</button>
+      )}
+    </>
   )
 }

@@ -689,6 +689,13 @@ function GeneralTab() {
 
       <section>
         <h2>常规</h2>
+        <label className="setting-row">
+          <span>次日自动归档已完成待办
+            <small className="hint block">启用后，自动归档今天以前完成的待办。手动恢复或缺少完成日期的待办保留在象限中。</small>
+          </span>
+          <input type="checkbox" data-action="auto-archive-todos" checked={settings.autoArchiveTodos}
+            onChange={(event) => save({ autoArchiveTodos: event.target.checked })} />
+        </label>
         <div className="setting-row">
           <span>主题</span>
           <div className="setting-actions">

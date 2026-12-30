@@ -37,10 +37,12 @@ export interface ToastApi {
 }
 
 export interface RecordFormOptions {
+  moveOnly?: boolean
+  title?: string
   /** 传入则为编辑，否则为补录 */
   record?: WorkRecordItem
   defaults?: Partial<
-    Pick<WorkRecordInput, 'projectId' | 'date' | 'time' | 'kind' | 'content' | 'fileIds'>
+    Pick<WorkRecordInput, 'projectId' | 'date' | 'time' | 'kind' | 'content' | 'fileIds' | 'labels'>
   >
   /** 项目详情内使用时固定归属项目 */
   lockProject?: boolean
@@ -48,8 +50,9 @@ export interface RecordFormOptions {
 }
 
 export interface TodoFormOptions {
+  projectName?: string
   todo?: TodoItem
-  defaults?: Partial<Pick<TodoInput, 'projectId' | 'quadrant'>>
+  defaults?: Partial<Pick<TodoInput, 'projectId' | 'quadrant' | 'content' | 'sourceRecordId'>>
   lockProject?: boolean
   onSaved?: (todo: TodoItem) => void
 }

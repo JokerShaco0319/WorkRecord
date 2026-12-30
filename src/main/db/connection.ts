@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { MIGRATION_001_SQL, seedInitialData } from './schema/001_initial'
+import { MIGRATION_002_SQL } from './schema/002_todo_links'
 
 const MIGRATIONS = [
   {
@@ -9,6 +10,12 @@ const MIGRATIONS = [
     up(db: DatabaseSync) {
       db.exec(MIGRATION_001_SQL)
       seedInitialData(db)
+    }
+  },
+  {
+    version: 2,
+    up(db: DatabaseSync) {
+      db.exec(MIGRATION_002_SQL)
     }
   }
 ]

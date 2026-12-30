@@ -14,6 +14,7 @@ const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日']
 export default function ProjectRecordsTab({ project }: { project: ProjectSummary }) {
   const { dataVersion, toast, navigate, openRecordForm } = useAppActions()
   const [records, setRecords] = useState<WorkRecordItem[] | null>(null)
+  const [label, setLabel] = useState('')
   const [calendar, setCalendar] = useState(false)
   const today = formatDateKey(new Date())
   const [selectedDay, setSelectedDay] = useState(today)
@@ -46,7 +47,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
     setAttempt((value) => value + 1)
   }
 
-  const list = records ?? []
+  const list = label ? (records ?? []).filter((item) => item.labels.includes(label)) : records ?? []
 
   /** 日历模式下默认补录到选中日期，保存后跳到记录所在日期 */
   function backfill(date?: string): void {
@@ -142,7 +143,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
           </div>
           <div className="mt-3">
             {dayRecords.length > 0 ? (
-              <RecordFeed records={dayRecords} editable />
+              <RecordFeed records={dayRecords} editable onLabel={setLabel} />
             ) : (
               <p className="hint">当天暂无记录</p>
             )}
@@ -157,6 +158,11 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-2">工作记录 · {list.length}</h2>
+          {label && (
+            <button type="button" className="tag max-w-full truncate" onClick={() => setLabel('')}>
+              #{label} ×
+            </button>
+          )}
           {[false, true].map((value) => (
             <button
               key={String(value)}
@@ -199,7 +205,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
       ) : (
         <section className="card">
           {list.length > 0 ? (
-            <RecordFeed records={list} editable />
+            <RecordFeed records={list} editable onLabel={setLabel} />
           ) : (
             <p className="hint">暂无工作记录</p>
           )}

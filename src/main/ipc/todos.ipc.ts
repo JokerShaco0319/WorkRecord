@@ -1,9 +1,16 @@
 import type { QuadrantIndex, TodoArchiveFilter, TodoInput } from '@shared/api'
-import { formatDateKey } from '@shared/date'
+import { formatDateKey, isDateKey } from '@shared/date'
 import type { AppContext } from './context'
-import { assertId, handle } from './helpers'
+import { resolveProjectId } from './coordination'
+import { assertId, assertIds, handle } from './helpers'
 
-export function registerTodosIpc({ todosRepo }: AppContext): void {
+export function registerTodosIpc(context: AppContext): void {
+  const { todosRepo } = context
+  handle('todos:bySource', (_event, id: number) => todosRepo.bySource(assertId(id)))
+  handle('todos:setArchived', (_event, ids: number[], archived: boolean) => {
+    if (typeof archived !== 'boolean') throw new Error('归档状态无效')
+    todosRepo.setArchived(assertIds(ids), archived, formatDateKey(new Date()))
+  })
   handle('todos:listActive', () => todosRepo.listActive())
 
   handle('todos:listArchived', (_event, filter?: TodoArchiveFilter) =>
@@ -12,7 +19,14 @@ export function registerTodosIpc({ todosRepo }: AppContext): void {
 
   handle('todos:listArchiveMonths', () => todosRepo.listArchiveMonths())
 
-  handle('todos:create', (_event, input: TodoInput) => todosRepo.create(input))
+  handle('todos:create', async (_event, input: TodoInput) => {
+    if (!input.content?.trim()) throw new Error('待办内容不能为空')
+    if (![0, 1, 2, 3].includes(input.quadrant)) throw new Error('象限无效')
+    if (input.dueDate && !isDateKey(input.dueDate)) throw new Error('截止日期格式无效')
+    if (input.sourceRecordId != null) assertId(input.sourceRecordId)
+    const projectId = await resolveProjectId(context, input)
+    return todosRepo.create({ ...input, projectId })
+  })
 
   handle('todos:update', (_event, todoId: number, input: TodoInput) =>
     todosRepo.update(assertId(todoId), input)

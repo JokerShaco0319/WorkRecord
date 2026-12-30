@@ -19,6 +19,7 @@ export interface AppSettings {
   clipboardExpirySeconds: number
   shortcutSearch: string
   shortcutQuickCapture: string
+  autoArchiveTodos: boolean
   backupReminderEnabled: boolean
   /** HH:mm */
   backupReminderTime: string
@@ -179,6 +180,7 @@ export interface WorkRecordInput {
 }
 
 export interface WorkRecordFilter {
+  hasFiles?: boolean
   /** 省略表示全部项目，null 表示仅未归属项目 */
   projectId?: number | null
   dateFrom?: string
@@ -195,6 +197,8 @@ export interface WorkRecordFilter {
 export type QuadrantIndex = 0 | 1 | 2 | 3
 
 export interface TodoItem {
+  sourceRecordId: number | null
+  completedDate: string | null
   id: number
   /** null 表示个人待办 */
   projectId: number | null
@@ -211,6 +215,8 @@ export interface TodoItem {
 }
 
 export interface TodoInput {
+  sourceRecordId?: number
+  projectName?: string
   projectId: number | null
   quadrant: QuadrantIndex
   content: string
@@ -470,6 +476,8 @@ export interface BackupEntry {
 // ---------------------------------------------------------------- 快捷记录
 
 export interface QuickCaptureInput {
+  attachmentPaths?: string[]
+  fileIds?: number[]
   content: string
   projectId?: number | null
   /** projectId 为空时按名称匹配项目，不存在则新建 */
@@ -499,6 +507,7 @@ export interface WorkRecordApi {
     setStatus(projectId: number, status: ProjectStatus): Promise<ProjectSummary>
   }
   records: {
+    get(id: number): Promise<WorkRecordItem>
     list(filter?: WorkRecordFilter): Promise<WorkRecordItem[]>
     create(input: WorkRecordInput): Promise<WorkRecordItem>
     update(recordId: number, input: WorkRecordInput): Promise<WorkRecordItem>
@@ -507,6 +516,8 @@ export interface WorkRecordApi {
     addAttachments(recordId: number, paths: string[]): Promise<WorkRecordItem>
   }
   todos: {
+    bySource(recordId: number): Promise<TodoItem | null>
+    setArchived(ids: number[], archived: boolean): Promise<void>
     listActive(): Promise<TodoItem[]>
     listArchived(filter?: TodoArchiveFilter): Promise<PagedResult<TodoItem>>
     listArchiveMonths(): Promise<string[]>

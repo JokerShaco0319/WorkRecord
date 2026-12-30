@@ -7,13 +7,15 @@ import { ProjectSelect } from './ProjectFormModal'
 
 export default function TodoFormModal({
   todo,
+  projectName,
   defaults,
   lockProject,
   onSaved,
   onClose
 }: TodoFormOptions & { onClose: () => void }) {
-  const { notifyDataChanged, toast } = useAppActions()
-  const [content, setContent] = useState(todo?.content ?? '')
+  const { notifyDataChanged, toast, openRecordForm } = useAppActions()
+  const [newProject, setNewProject] = useState(projectName)
+  const [content, setContent] = useState(todo?.content ?? defaults?.content ?? '')
   const [quadrant, setQuadrant] = useState<QuadrantIndex>(todo?.quadrant ?? defaults?.quadrant ?? 0)
   const [projectId, setProjectId] = useState<number | null>(
     todo ? todo.projectId : (defaults?.projectId ?? null)
@@ -28,7 +30,11 @@ export default function TodoFormModal({
       return
     }
     void run(async () => {
-      const input = { content: content.trim(), quadrant, projectId, dueDate: dueDate || null }
+      const input = {
+        content: content.trim(), quadrant, projectId, dueDate: dueDate || null,
+        sourceRecordId: defaults?.sourceRecordId,
+        projectName: newProject
+      }
       const saved = todo
         ? await window.api.todos.update(todo.id, input)
         : await window.api.todos.create(input)
@@ -42,6 +48,24 @@ export default function TodoFormModal({
   return (
     <Modal title={todo ? '编辑待办' : '新建待办'} onClose={onClose}>
       <form className="grid gap-3.5" onSubmit={submit}>
+        {todo?.archived && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="hint">已归档 · {todo.archivedDate}</span>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run(async () => {
+              await window.api.todos.restore(todo.id)
+              notifyDataChanged()
+              toast.show('已恢复到原象限')
+              onClose()
+            })}>恢复到原象限</button>
+          </div>
+        )}
+        {todo?.sourceRecordId && (
+          <button type="button" className="btn-link justify-self-start"
+            onClick={() => void window.api.records.get(todo.sourceRecordId!)
+              .then((record) => openRecordForm({ record })).catch(toast.error)}>
+            查看来源记录 →
+          </button>
+        )}
         <label className="field">
           <span>待办内容</span>
           <textarea
@@ -80,12 +104,17 @@ export default function TodoFormModal({
         </div>
         <label className="field">
           <span>所属项目</span>
-          <ProjectSelect
+          {newProject ? (
+            <span className="flex flex-wrap items-center gap-2">
+              保存时新建项目「{newProject}」
+              <button type="button" className="btn-link" onClick={() => setNewProject(undefined)}>更换项目</button>
+            </span>
+          ) : <ProjectSelect
             value={projectId}
             onChange={setProjectId}
             emptyLabel="个人待办"
             disabled={lockProject}
-          />
+          />}
         </label>
         {error && (
           <p className="form-error" role="alert">

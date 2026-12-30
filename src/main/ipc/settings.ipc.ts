@@ -25,6 +25,7 @@ const VALIDATORS: { [K in Exclude<keyof AppSettings, 'fileRoot'>]: (value: unkno
     clipboardExpirySeconds: (v) => assertInteger(v, 3600, '剪贴板清除时间'),
     shortcutSearch: (v) => assertString(v, '搜索快捷键'),
     shortcutQuickCapture: (v) => assertString(v, '快速记录快捷键'),
+    autoArchiveTodos: (v) => assertBoolean(v, '待办自动归档'),
     backupReminderEnabled: (v) => assertBoolean(v, '备份提醒开关'),
     backupReminderTime: (v) => {
       const time = assertString(v, '提醒时间')

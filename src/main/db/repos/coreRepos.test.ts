@@ -82,6 +82,7 @@ describe('SettingsRepo', () => {
       clipboardExpirySeconds: 20,
       shortcutSearch: 'Ctrl+K',
       shortcutQuickCapture: 'Ctrl+Shift+Space',
+      autoArchiveTodos: false,
       backupReminderEnabled: true,
       backupReminderTime: '18:00',
       updateCheckEnabled: true,
@@ -188,6 +189,33 @@ describe('ProjectsRepo', () => {
 })
 
 describe('RecordsRepo', () => {
+  it('按附件状态与标签、项目、日期组合筛选，在截断之前判断附件', () => {
+    const { id } = projects.create({ name: '归档资料' })
+    const file = insertFile(id, '验收.md')
+    const input = { projectId: id, date: '2026-12-28', content: '验收 #交付', kind: '测试' }
+    const linked = records.create({ ...input, time: '09:00', fileIds: [file] })
+    const plain = records.create({ ...input, time: '10:00' })
+    const filter = { projectId: id, label: '交付', dateFrom: input.date, kind: '测试', limit: 1 }
+    expect(records.list({ ...filter, hasFiles: true })).toEqual([linked])
+    expect(records.list({ ...filter, hasFiles: false })).toEqual([plain])
+    expect(records.list({ ...filter, keyword: '验收', hasFiles: true })).toEqual([linked])
+    expect(records.list({ ...filter, dateTo: '2026-12-27' })).toEqual([])
+    expect(records.list({ ...filter, label: '交' })).toEqual([])
+  })
+
+  it('移动归属时保留附件引用和额外标签', () => {
+    const a = projects.create({ name: '甲' })
+    const b = projects.create({ name: '乙' })
+    const file = insertFile(a.id, '文档.md')
+    const data = { date: '2026-12-29', content: '移交 #项目' }
+    const source = records.create({ ...data, projectId: a.id, fileIds: [file], labels: ['其他'] })
+    const moved = records.update(source.id, { ...data, projectId: b.id })
+    expect(moved.files).toEqual(source.files)
+    expect(moved.labels).toEqual(source.labels)
+    expect(records.list({ projectId: a.id })).toHaveLength(0)
+    expect(records.list({ projectId: b.id })).toEqual([moved])
+  })
+
   it('支持有项目与无项目记录，自动注册并关联标签', () => {
     const p = projects.create({ name: '网关' })
     const withProject = records.create({
@@ -298,6 +326,54 @@ describe('RecordsRepo', () => {
 })
 
 describe('TodosRepo', () => {
+  it('同一来源只转一次，归档后仍可查找，删除来源不丢待办', () => {
+    const project = projects.create({ name: '交付' })
+    const record = records.create({ projectId: project.id, date: '2026-12-28', content: '复核' })
+    const input = { projectId: project.id, quadrant: 1 as const, content: '复核', sourceRecordId: record.id }
+    const task = todos.create(input)
+    expect(todos.bySource(record.id)).toEqual(task)
+    todos.archive(task.id, '2026-12-28')
+    expect(() => todos.create(input)).toThrow('已转为待办')
+    expect(todos.bySource(record.id)?.archived).toBe(true)
+    records.remove(record.id)
+    expect(todos.restore(task.id)).toMatchObject({ content: '复核', sourceRecordId: null })
+    expect(() => todos.create(input)).toThrow('来源记录已不存在')
+  })
+
+  it('次日只归档过去完成的事项，手动恢复后不再次自动归档', () => {
+    const input = { projectId: null, quadrant: 2 as const, content: '检查' }
+    const old = todos.create(input)
+    const today = todos.create(input)
+    const pending = todos.create(input)
+    todos.toggle(old.id, true, '2026-12-28')
+    todos.update(old.id, { ...input, content: '更新说明' })
+    todos.toggle(today.id, true, '2026-12-29')
+    expect(todos.autoArchive('2026-12-29')).toBe(1)
+    expect(todos.listActive().map((t) => t.id)).toEqual([today.id, pending.id])
+    expect(todos.restore(old.id).completedDate).toBe('2026-12-28')
+    expect(todos.autoArchive('2026-12-29')).toBe(0)
+    expect(todos.toggle(old.id, false).completedDate).toBeNull()
+    todos.toggle(old.id, true, '2026-12-29')
+    expect(todos.autoArchive('2026-12-30')).toBe(2)
+  })
+
+  it('批量归档与恢复去重，异常整体回滚，并保留原象限', () => {
+    const a = todos.create({ projectId: null, quadrant: 0, content: 'A' })
+    const b = todos.create({ projectId: null, quadrant: 3, content: 'B' })
+    const ids = [a.id, b.id, a.id]
+    const today = '2026-12-29'
+    todos.toggle(a.id, true)
+    expect(() => todos.setArchived(ids, true, today)).toThrow('已完成')
+    expect(todos.listActive()).toHaveLength(2)
+    todos.toggle(b.id, true)
+    todos.setArchived(ids, true, today)
+    expect(todos.listArchived().total).toBe(2)
+    expect(() => todos.setArchived([a.id, 999], false, today)).toThrow('待办不存在')
+    expect(todos.listArchived().total).toBe(2)
+    todos.setArchived(ids, false, today)
+    expect(todos.listActive().map((t) => [t.quadrant, t.done])).toEqual([[0, true], [3, true]])
+  })
+
   it('四象限创建、换象限、勾选与编辑', () => {
     const p = projects.create({ name: 'P' })
     const a = todos.create({ projectId: p.id, quadrant: 0, content: ' A ', dueDate: '2026-12-30' })

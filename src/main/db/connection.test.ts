@@ -1,7 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import { MIGRATION_001_SQL } from './schema/001_initial'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DbManager } from './connection'
 
@@ -54,6 +55,28 @@ describe('DbManager', () => {
     expect(count('work_labels')).toBe(5)
   })
 
+  it('从 v1 升级保留旧待办，备份仍可独立读取，未知完成日期不猜测', () => {
+    const path = join(dir, 'v1.db')
+    const legacy = new DatabaseSync(path)
+    legacy.exec(MIGRATION_001_SQL)
+    legacy.prepare('INSERT INTO schema_migrations VALUES(1, ?)').run(now)
+    legacy.prepare(
+      'INSERT INTO todos(quadrant, content, done, created_at, updated_at) VALUES(1, ?, 1, ?, ?)'
+    ).run('原有事项', now, now)
+    legacy.close()
+    manager.open(path)
+    expect(manager.db.prepare('SELECT * FROM todos').get()).toMatchObject({
+      content: '原有事项', completed_date: null, source_record_id: null, done: 1
+    })
+    const backup = new DatabaseSync(path + '.v1.bak', { readOnly: true })
+    try {
+      expect(backup.prepare('SELECT content FROM todos').get()?.content).toBe('原有事项')
+      expect(backup.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v).toBe(1)
+    } finally {
+      backup.close()
+    }
+  })
+
   it('启用 WAL、外键约束与忙等待超时', () => {
     expect(manager.db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal')
     expect(manager.db.prepare('PRAGMA foreign_keys').get()?.foreign_keys).toBe(1)
@@ -62,7 +85,7 @@ describe('DbManager', () => {
 
   it('重复打开数据库保持幂等且项目名大小写不敏感唯一', () => {
     manager.reopen()
-    expect(count('schema_migrations')).toBe(1)
+    expect(count('schema_migrations')).toBe(2)
     expect(count('asset_subtypes')).toBe(8)
     expect(count('work_labels')).toBe(5)
     insertProject(manager.db, 'Demo')

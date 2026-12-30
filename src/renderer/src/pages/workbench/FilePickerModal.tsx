@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ProjectFileItem, ProjectSummary } from '@shared/api'
 import Modal from '../../components/Modal'
-import { useAppActions } from '../../navigation'
+import type { ToastApi } from '../../navigation'
 
 export interface PickedFile {
   id: number
@@ -9,6 +9,7 @@ export interface PickedFile {
 }
 
 interface Props {
+  toast: ToastApi
   projects: ProjectSummary[]
   initialProjectId: number | null
   /** 已添加到日报的项目文件 */
@@ -20,6 +21,7 @@ interface Props {
 
 /** 写日报中 `/` 唤起的附件选择：项目内已有文件，或电脑上的本地文件 */
 export default function FilePickerModal({
+  toast,
   projects,
   initialProjectId,
   attachedIds,
@@ -27,7 +29,6 @@ export default function FilePickerModal({
   onPickPaths,
   onClose
 }: Props) {
-  const { toast } = useAppActions()
   const [projectId, setProjectId] = useState(initialProjectId)
   /** null 表示读取中 */
   const [files, setFiles] = useState<ProjectFileItem[] | null>(null)

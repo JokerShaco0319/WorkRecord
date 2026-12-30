@@ -285,7 +285,55 @@ describe('工作记录附件', () => {
   })
 })
 
+describe('待办联动', () => {
+  it('可按名称新建和复用项目，按来源查找，并批量归档恢复', async () => {
+    await useFileRoot()
+    const input = { projectId: null, projectName: '验收', quadrant: 2 as const, content: '整理资料' }
+    const task = await api.todos.create(input)
+    expect(task.projectName).toBe('验收')
+    const record = await api.records.create({ projectId: task.projectId, date: '2026-12-29', content: '讨论' })
+    expect(await api.records.get(record.id)).toEqual(record)
+    const linked = await api.todos.create({ ...input, sourceRecordId: record.id })
+    expect(linked.projectId).toBe(task.projectId)
+    expect(await api.todos.bySource(record.id)).toEqual(linked)
+    await api.todos.toggle(linked.id, true)
+    await api.todos.setArchived([linked.id], true)
+    expect((await api.todos.listArchived()).total).toBe(1)
+    await api.todos.setArchived([linked.id], false)
+    expect(await api.todos.listActive()).toHaveLength(2)
+    expect((await api.settings.update({ autoArchiveTodos: true })).autoArchiveTodos).toBe(true)
+  })
+})
+
 describe('快速记录', () => {
+  it('快捷记录可同时复用项目文件并添加本地附件', async () => {
+    await useFileRoot()
+    const project = await api.projects.create({ name: '迭代计划' })
+    const first = await api.capture.submit({
+      projectId: project.id,
+      content: '整理资料',
+      attachmentPaths: [await sourceFile('资料.txt')]
+    })
+    const next = await api.capture.submit({
+      projectId: project.id,
+      content: '第二次整理 #文档',
+      fileIds: [first.files[0].id],
+      attachmentPaths: [await sourceFile('附件.txt')]
+    })
+    expect(next.projectId).toBe(project.id)
+    expect(next.files.map((file) => file.name).sort()).toEqual(['资料.txt', '附件.txt'].sort())
+    expect(next.labels).toEqual(['文档'])
+  })
+
+  it('快捷附件导入失败不产生空记录', async () => {
+    await useFileRoot()
+    await expect(api.capture.submit({
+      content: '缺失附件',
+      attachmentPaths: [join(dir, '不存在.txt')]
+    })).rejects.toThrow()
+    expect(await api.records.list()).toHaveLength(0)
+  })
+
   it('解析项目与标签，自动建项目并通知刷新', async () => {
     await useFileRoot()
     electron.sent.length = 0

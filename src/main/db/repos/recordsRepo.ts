@@ -69,6 +69,10 @@ export class RecordsRepo {
     if (filter.dateFrom) add('r.work_date >= ?', filter.dateFrom)
     if (filter.dateTo) add('r.work_date <= ?', filter.dateTo)
     if (filter.kind !== undefined) add('r.kind = ?', filter.kind)
+    if (filter.hasFiles !== undefined) {
+      const exists = 'EXISTS (SELECT 1 FROM record_files rf WHERE rf.record_id = r.id)'
+      add(filter.hasFiles ? exists : 'NOT ' + exists)
+    }
     if (filter.label) {
       add(
         `EXISTS (SELECT 1 FROM record_labels rl JOIN work_labels wl ON wl.id = rl.label_id

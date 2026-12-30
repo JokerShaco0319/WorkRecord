@@ -73,9 +73,10 @@ export function assertOneOf<T extends string>(value: unknown, allowed: readonly 
 
 export function showOpenDialog(
   context: AppContext,
-  options: OpenDialogOptions
+  options: OpenDialogOptions,
+  owner?: ReturnType<AppContext['getMainWindow']> | null
 ): Promise<OpenDialogReturnValue> {
-  const parent = context.getMainWindow()
+  const parent = owner ?? context.getMainWindow()
   return parent && !parent.isDestroyed()
     ? dialog.showOpenDialog(parent, options)
     : dialog.showOpenDialog(options)
