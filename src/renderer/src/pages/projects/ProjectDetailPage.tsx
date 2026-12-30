@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { Icon, switchTab } from '../../components/Ui'
+import { positionOf, visitProject } from './projectBrowsing'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import type { ProjectOverview } from '@shared/api'
 import { PROJECT_STATUS_LABELS } from '@shared/icons'
 import { PageHeader } from '../../components/AppShell'
@@ -27,7 +29,10 @@ export default function ProjectDetailPage({
   /** 全局搜索跳转携带的资产定位信息 */
   focusRequest?: { assetId?: number }
 }) {
-  const { dataVersion, navigate } = useAppActions()
+  const { dataVersion, navigate, openProjectRecord } = useAppActions()
+  useLayoutEffect(() => {
+    positionOf(projectId).tab = tab
+  }, [projectId, tab])
   const [overview, setOverview] = useState<ProjectOverview | null>(null)
   const [loadError, setLoadError] = useState('')
 
@@ -37,6 +42,7 @@ export default function ProjectDetailPage({
       .getOverview(projectId)
       .then((next) => {
         if (cancelled) return
+        visitProject(projectId)
         setOverview(next)
         setLoadError('')
       })
@@ -50,11 +56,11 @@ export default function ProjectDetailPage({
 
   const back = (
     <button type="button" className="btn" onClick={() => navigate({ page: 'projects' })}>
-      ‹ 项目管理
+      <Icon name="left" /> 项目管理
     </button>
   )
 
-  if (!overview || loadError) {
+  if (!overview) {
     return (
       <>
         <PageHeader title="项目详情" />
@@ -73,11 +79,11 @@ export default function ProjectDetailPage({
       case 'overview':
         return <ProjectOverviewTab overview={overview!} />
       case 'records':
-        return <ProjectRecordsTab project={project} />
+        return <ProjectRecordsTab key={project.id} project={project} />
       case 'assets':
-        return <ProjectAssetsTab projectId={project.id} focusRequest={focusRequest} />
+        return <ProjectAssetsTab key={project.id} projectId={project.id} focusRequest={focusRequest} />
       case 'files':
-        return <ProjectFilesTab projectId={project.id} />
+        return <ProjectFilesTab key={project.id} projectId={project.id} />
       case 'settings':
         return <ProjectSettingsTab project={project} />
     }
@@ -85,10 +91,22 @@ export default function ProjectDetailPage({
 
   return (
     <>
-      <PageHeader title={project.name} hint={PROJECT_STATUS_LABELS[project.status]} />
+      <PageHeader
+        title={project.name}
+        hint={
+          <span className="inline-flex items-center gap-3">
+            {PROJECT_STATUS_LABELS[project.status]}
+            <button type="button" className={tab === 'assets' || tab === 'files' ? 'btn' : 'btn btn-primary'} data-action="project-record"
+              onClick={() => openProjectRecord(project.id)}>
+              <Icon name="plus" />记录工作
+            </button>
+          </span>
+        }
+      />
+      {loadError && <p className="form-error" role="alert">项目概览刷新失败：{loadError}</p>}
       <div className={`settings-tabs items-center justify-between ${tab === 'settings' ? '' : 'mb-5'}`}>
         {back}
-        <nav className="flex flex-wrap gap-x-[inherit]" aria-label="项目标签页">
+        <nav className="flex flex-wrap gap-x-[inherit]" aria-label="项目标签页" onKeyDown={switchTab}>
           {TABS.map((item) => (
             <button
               key={item.tab}

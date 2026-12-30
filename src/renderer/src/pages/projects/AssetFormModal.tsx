@@ -1,10 +1,34 @@
+import { Icon } from '../../components/Ui'
 /** 账号 / 硬件表单，以及全部项目共用的资产子类型目录 */
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent } from 'react'
 import type { AssetItem, AssetSubtypeItem } from '@shared/api'
 import { ASSET_ICONS } from '@shared/icons'
 import Modal, { useSubmit } from '../../components/Modal'
 import { errorMessage, useAppActions } from '../../navigation'
 import { AssetIcon } from './AssetListView'
+
+// 编辑时只在当前输入框内短暂显示，失焦或停止输入后恢复遮罩。
+function PrivateInput(props: ComponentProps<'input'>) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!shown) return
+    const hide = () => setShown(false)
+    const timer = window.setTimeout(hide, 15000)
+    window.addEventListener('blur', hide)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('blur', hide)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [shown, props.value])
+  return <input {...props} autoComplete="off" type={shown ? 'text' : 'password'}
+    onFocus={() => setShown(true)} onClick={() => setShown(true)}
+    onBlur={() => setShown(false)} onChange={event => {
+      setShown(true)
+      props.onChange?.(event)
+    }} />
+}
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*+-=?'
 const PASSWORD_LENGTH = 24
@@ -188,7 +212,7 @@ export default function AssetFormModal({
 
         <label className="field">
           <span>{hardware ? '型号 / 序列号' : '登录名'}</span>
-          <input
+          <PrivateInput
             className="input"
             autoComplete="off"
             maxLength={180}
@@ -198,7 +222,7 @@ export default function AssetFormModal({
         </label>
         <label className="field">
           <span>{hardware ? '存放位置' : '服务地址'}</span>
-          <input
+          <PrivateInput
             className="input"
             autoComplete="off"
             maxLength={180}
@@ -246,13 +270,13 @@ export default function AssetFormModal({
             checked={visible}
             onChange={(event) => setVisible(event.target.checked)}
           />
-          明文显示此条目的字段
+          允许单击查看此条目的字段（15 秒后隐藏）
         </label>
 
         <div className="flex items-center justify-between gap-2.5">
           <b>自定义属性</b>
           <button type="button" className="btn" onClick={addProperty}>
-            ＋ 添加属性
+            <Icon name="plus" /> 添加属性
           </button>
         </div>
         {properties.map((row) => (
@@ -266,7 +290,7 @@ export default function AssetFormModal({
               value={row.name}
               onChange={(event) => editProperty(row.key, { name: event.target.value })}
             />
-            <input
+            <PrivateInput
               className="input"
               placeholder="属性值"
               aria-label="属性值"
@@ -336,7 +360,7 @@ export function SubtypeCatalogModal({ onClose }: { onClose: () => void }) {
           className="btn btn-primary"
           onClick={() => setDialog({ type: 'edit' })}
         >
-          ＋ 新增
+          <Icon name="plus" /> 新增
         </button>
       </div>
       {loadError && <p className="form-error mt-3">{loadError}</p>}
@@ -361,7 +385,7 @@ export function SubtypeCatalogModal({ onClose }: { onClose: () => void }) {
               </button>
               <button
                 type="button"
-                className="btn-link"
+                className="btn-link text-danger"
                 onClick={() => setDialog({ type: 'delete', item })}
               >
                 删除

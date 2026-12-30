@@ -42,7 +42,7 @@ interface Point {
 }
 
 const ASSET_SQL = `
-SELECT a.id, a.project_id, a.subtype_id, a.is_hardware, a.visible, a.pos_x, a.pos_y,
+SELECT a.id, a.project_id, a.subtype_id, a.is_hardware, a.visible, a.pinned, a.pos_x, a.pos_y,
   a.payload_iv_b64, a.payload_tag_b64, a.payload_data_b64, a.created_at, a.updated_at,
   s.name AS subtype_name, s.icon_index, s.color, p.name AS project_name
 FROM assets a
@@ -167,18 +167,28 @@ export class AssetsRepo {
     })
   }
 
-  remove(assetId: number): void {
+  setPinned(projectId: number, assetId: number, pinned: boolean): void {
     this.session.requireKey()
-    const { changes } = this.dbManager.db.prepare('DELETE FROM assets WHERE id = ?').run(assetId)
+    if (typeof pinned !== 'boolean') throw new Error('置顶状态无效')
+    const result = this.dbManager.db.prepare('UPDATE assets SET pinned = ? WHERE id = ? AND project_id = ?')
+      .run(Number(pinned), assetId, projectId)
+    if (!result.changes) throw new Error('资产不存在')
+  }
+
+  remove(projectId: number, assetId: number): void {
+    this.session.requireKey()
+    const { changes } = this.dbManager.db.prepare('DELETE FROM assets WHERE id = ? AND project_id = ?').run(assetId, projectId)
     if (!changes) throw new Error('资产不存在')
   }
 
-  moveNodes(moves: { id: number; x: number; y: number }[]): void {
+  moveNodes(projectId: number, moves: { id: number; x: number; y: number }[]): void {
     this.session.requireKey()
     this.dbManager.transaction((db) => {
-      const update = db.prepare('UPDATE assets SET pos_x = ?, pos_y = ? WHERE id = ?')
+      const update = db.prepare('UPDATE assets SET pos_x = ?, pos_y = ? WHERE id = ? AND project_id = ?')
       for (const { id, x, y } of moves) {
-        if (Number.isFinite(x) && Number.isFinite(y)) update.run(x, y, id)
+        if (Number.isFinite(x) && Number.isFinite(y) && !update.run(x, y, id, projectId).changes) {
+          throw new Error('资产不存在')
+        }
       }
     })
   }
@@ -222,11 +232,11 @@ export class AssetsRepo {
     })
   }
 
-  removeRelation(relationId: number): void {
+  removeRelation(projectId: number, relationId: number): void {
     this.session.requireKey()
     const { changes } = this.dbManager.db
-      .prepare('DELETE FROM asset_relations WHERE id = ?')
-      .run(relationId)
+      .prepare('DELETE FROM asset_relations WHERE id = ? AND project_id = ?')
+      .run(relationId, projectId)
     if (!changes) throw new Error('关系不存在')
   }
 
@@ -403,6 +413,7 @@ export class AssetsRepo {
       extra: payload.extra,
       secret: payload.secret,
       properties: payload.properties,
+      pinned: row.pinned === 1,
       visible: row.visible === 1,
       x: Number(row.pos_x),
       y: Number(row.pos_y),

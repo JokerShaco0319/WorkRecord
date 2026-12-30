@@ -1,6 +1,11 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MIGRATION_006_SQL } from './schema/006_project_pin'
+import { MIGRATION_005_SQL } from './schema/005_label_kind'
+import { MIGRATION_004_SQL } from './schema/004_work_labels'
+import { MIGRATION_003_SQL } from './schema/003_record_trash'
+import { MIGRATION_002_SQL } from './schema/002_todo_links'
 import { MIGRATION_001_SQL } from './schema/001_initial'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -55,6 +60,90 @@ describe('DbManager', () => {
     expect(count('work_labels')).toBe(5)
   })
 
+  it('v6 报告迁移保留原编号、人工内容与生成状态', () => {
+    const path = join(dir, 'v6.db')
+    const legacy = new DatabaseSync(path)
+    const migrations = [MIGRATION_001_SQL, MIGRATION_002_SQL, MIGRATION_003_SQL, MIGRATION_004_SQL, MIGRATION_005_SQL, MIGRATION_006_SQL]
+    for (const [index, sql] of migrations.entries()) {
+      legacy.exec(sql)
+      legacy.prepare('INSERT INTO schema_migrations VALUES(?, ?)').run(index + 1, now)
+    }
+    legacy.prepare(`INSERT INTO work_reports VALUES(23,'weekly','2026-12-28','2027-01-03','原文','计划','hash',1,?)`).run(now)
+    legacy.close()
+    manager.open(path)
+    expect(manager.db.prepare('SELECT * FROM work_reports WHERE id = 23').get()).toMatchObject({
+      kind: 'weekly', auto_text: '原文', extra_text: '计划', source_hash: 'hash', generated: 1
+    })
+  })
+
+  it('从 v5 升级前备份，已有项目默认不置顶并保留状态', () => {
+    const path = join(dir, 'v5.db')
+    const legacy = new DatabaseSync(path)
+    const migrations = [MIGRATION_001_SQL, MIGRATION_002_SQL, MIGRATION_003_SQL, MIGRATION_004_SQL, MIGRATION_005_SQL]
+    for (const [index, sql] of migrations.entries()) {
+      legacy.exec(sql)
+      legacy.prepare('INSERT INTO schema_migrations VALUES(?, ?)').run(index + 1, now)
+    }
+    const id = insertProject(legacy, '原项目')
+    legacy.prepare('UPDATE projects SET status = 1 WHERE id = ?').run(id)
+    legacy.close()
+    manager.open(path)
+    expect(manager.db.prepare('SELECT * FROM projects WHERE id = ?').get(id)).toMatchObject({
+      name: '原项目', pinned: 0, status: 1
+    })
+    const backup = new DatabaseSync(path + '.v5.bak', { readOnly: true })
+    try {
+      expect(backup.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v).toBe(5)
+      expect(backup.prepare('SELECT name FROM projects WHERE id = ?').get(id)?.name).toBe('原项目')
+    } finally {
+      backup.close()
+    }
+  })
+
+  it('从 v4 升级保留旧类型、进度和标签，已有记录默认手动分类', () => {
+    const path = join(dir, 'v4.db')
+    const legacy = new DatabaseSync(path)
+    for (const [index, sql] of [MIGRATION_001_SQL, MIGRATION_002_SQL, MIGRATION_003_SQL, MIGRATION_004_SQL].entries()) {
+      legacy.exec(sql)
+      legacy.prepare('INSERT INTO schema_migrations VALUES(?, ?)').run(index + 1, now)
+    }
+    legacy.prepare(`INSERT INTO work_records(work_date, work_time, content, kind, progress, created_at, updated_at)
+      VALUES('2026-01-01','10:00','#历史','旧类型',65,?,?)`).run(now, now)
+    legacy.prepare("INSERT INTO work_labels(name, favorite, created_at) VALUES('历史', 1, ?)").run(now)
+    legacy.close()
+    manager.open(path)
+    expect(manager.db.prepare('SELECT * FROM active_work_records').get()).toMatchObject({
+      kind: '旧类型', auto_kind: 0, progress: 65
+    })
+    expect(manager.db.prepare('SELECT * FROM work_labels').get()).toMatchObject({ work_kind: '', favorite: 1 })
+    const backup = new DatabaseSync(path + '.v4.bak', { readOnly: true })
+    try {
+      expect(backup.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v).toBe(4)
+    } finally {
+      backup.close()
+    }
+  })
+
+  it('从 v2 升级前备份，已有记录默认可见', () => {
+    const path = join(dir, 'v2.db')
+    const legacy = new DatabaseSync(path)
+    legacy.exec(MIGRATION_001_SQL)
+    legacy.exec(MIGRATION_002_SQL)
+    legacy.prepare('INSERT INTO schema_migrations VALUES(1, ?), (2, ?)').run(now, now)
+    legacy.prepare(`INSERT INTO work_records(work_date, work_time, content, created_at, updated_at)
+      VALUES('2026-01-01', '10:00', '旧记录', ?, ?)`).run(now, now)
+    legacy.close()
+    manager.open(path)
+    expect(count('active_work_records')).toBe(1)
+    const backup = new DatabaseSync(path + '.v2.bak', { readOnly: true })
+    try {
+      expect(backup.prepare('SELECT content FROM work_records').get()?.content).toBe('旧记录')
+      expect(backup.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()?.v).toBe(2)
+    } finally {
+      backup.close()
+    }
+  })
+
   it('从 v1 升级保留旧待办，备份仍可独立读取，未知完成日期不猜测', () => {
     const path = join(dir, 'v1.db')
     const legacy = new DatabaseSync(path)
@@ -85,7 +174,7 @@ describe('DbManager', () => {
 
   it('重复打开数据库保持幂等且项目名大小写不敏感唯一', () => {
     manager.reopen()
-    expect(count('schema_migrations')).toBe(2)
+    expect(count('schema_migrations')).toBe(9)
     expect(count('asset_subtypes')).toBe(8)
     expect(count('work_labels')).toBe(5)
     insertProject(manager.db, 'Demo')

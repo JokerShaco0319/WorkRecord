@@ -1,3 +1,4 @@
+import { DAILY_PROJECT_NAME } from './coordination'
 import { BrowserWindow, shell } from 'electron'
 import { withCaptureDialog } from '../capture'
 import { existsSync } from 'node:fs'
@@ -96,6 +97,10 @@ export function registerFilesIpc(context: AppContext): void {
       )
   )
 
+  handle('files:linkCandidates', (_event, fileId: number, keyword: string, page: number) =>
+    context.recordsRepo.linkCandidates(assertId(fileId), DAILY_PROJECT_NAME, assertString(keyword, '关键词'), assertId(page))
+  )
+
   handle('files:listFileRecords', (_event, fileId: number) =>
     filesRepo.listFileRecords(assertId(fileId))
   )
@@ -110,9 +115,16 @@ export function registerFilesIpc(context: AppContext): void {
     return path
   }
 
+  handle('files:preview', async (_event, fileId: number) => {
+    const result = await fileStorage.preview(assertId(fileId))
+    if ('bytes' in result || result.kind === 'text') filesRepo.markOpened(fileId)
+    return result
+  })
+
   handle('files:open', async (_event, fileId: number) => {
     const error = await shell.openPath(existingPath(fileId))
     if (error) throw new Error(`无法打开文件：${error}`)
+    filesRepo.markOpened(fileId)
   })
 
   handle('files:reveal', (_event, fileId: number) => shell.showItemInFolder(existingPath(fileId)))

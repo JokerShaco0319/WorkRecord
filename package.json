@@ -1,7 +1,7 @@
 {
   "name": "workrecord",
   "productName": "WorkRecord",
-  "version": "0.5.6",
+  "version": "0.5.22",
   "description": "本地工作记录、待办与项目管理",
   "author": "WorkRecord",
   "main": "./out/main/index.js",
@@ -63,6 +63,7 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "marked": "^18.2.0",
+    "pdfjs-dist": "^5.7.284",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.5",

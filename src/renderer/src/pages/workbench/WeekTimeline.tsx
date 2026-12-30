@@ -1,9 +1,12 @@
+import { Icon, EmptyState } from '../../components/Ui'
+import { MoreActions } from '../../components/ActionMenu'
 import { useEffect, useState } from 'react'
 import type { ProjectSummary, WorkRecordItem } from '@shared/api'
 import { addDaysKey, formatDateKey, weekEndKey, weekStartKey } from '@shared/date'
 import { WORK_KINDS } from '@shared/icons'
 import Modal from '../../components/Modal'
 import { useAppActions } from '../../navigation'
+import { onLabelChange } from '../../labelChanges'
 import RecordFeed from '../projects/RecordFeed'
 
 interface Filters {
@@ -38,8 +41,11 @@ function Timeline({ initial, onHistory }: {
   initial?: Filters
   onHistory?: (filters: Filters) => void
 }) {
-  const { dataVersion, toast, openRecordForm } = useAppActions()
+  const { dataVersion, openDailyReport, openLabelManager, openRecordTrash, toast, openRecordForm } = useAppActions()
   const [filters, setFilters] = useState(initial ?? EMPTY)
+  useEffect(() => onLabelChange((previous, next) => {
+    setFilters(current => current.label === previous ? { ...current, label: next } : current)
+  }), [])
   const [showFilters, setShowFilters] = useState(!!initial)
   const [records, setRecords] = useState<WorkRecordItem[] | null>(null)
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -125,6 +131,7 @@ function Timeline({ initial, onHistory }: {
         <h2 className="mr-auto">{initial ? '查询结果' : '本周时间线'}
           <small className="hint ml-2 font-normal">{invalid || error ? '—' : list.length}{more && '+'} 条</small>
         </h2>
+        {onHistory && <button className="btn-link text-sm" onClick={() => openDailyReport(today)}>今日日报</button>}
         {onHistory && (
           <button type="button" className="btn-link text-sm"
             onClick={() => onHistory({ ...filters, start: addDaysKey(today, -29), end: today })}>
@@ -132,10 +139,13 @@ function Timeline({ initial, onHistory }: {
           </button>
         )}
         <button type="button" className="btn btn-sm" aria-expanded={showFilters}
-          onClick={() => setShowFilters(!showFilters)}>{showFilters ? '收起筛选' : '筛选'}</button>
+          onClick={() => setShowFilters(!showFilters)}><Icon name="filter" />{showFilters ? '收起筛选' : '筛选'}</button>
         <button type="button" className="btn btn-sm" onClick={() =>
           openRecordForm({ defaults: { projectId, date: start && start === end ? start : undefined } })
-        }>＋ 补录工作</button>
+        }><Icon name="plus" />补录工作</button>
+        <MoreActions label="更多记录操作" items={[
+          ['标签管理', openLabelManager], ['记录回收站', openRecordTrash]
+        ]} />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1 text-sm">
         <button type="button" className="period-btn" aria-pressed={start === today && end === today}
@@ -184,7 +194,7 @@ function Timeline({ initial, onHistory }: {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {chips.map(([text, reset]) => (
             <button type="button" key={Object.keys(reset)[0]} className="tag max-w-full truncate"
-              title={'移除条件 ' + text} onClick={() => update(reset)}>{text} ×</button>
+              title={'移除条件 ' + text} onClick={() => update(reset)}>{text} <Icon name="close" /></button>
           ))}
           <button type="button" className="btn-link text-xs" onClick={() => update(EMPTY)}>清空筛选</button>
         </div>
@@ -192,8 +202,11 @@ function Timeline({ initial, onHistory }: {
       {invalid ? <p className="form-error mt-3">结束日期不能早于开始日期</p>
         : error ? <p className="form-error mt-3">无法加载工作记录</p>
         : !records ? <p className="hint mt-3">正在加载…</p>
-        : !list.length ? <p className="hint mt-3">{chips.length ? '暂无匹配记录' : '暂无工作记录'}</p>
-        : <RecordFeed records={list} editable showProject onLabel={(value) => update({ label: value })} />}
+        : !list.length ? <EmptyState icon="reports" title={chips.length ? '没有匹配的记录' : '暂无工作记录'}>
+          {chips.length ? '调整项目、标签或日期，或清空筛选查看全部记录。' :
+            '在上方输入工作内容，按 Enter 保存。过去的工作可用「补录工作」添加。'}
+        </EmptyState>
+        : <RecordFeed onDaily={openDailyReport} records={list} editable showProject onLabel={(value) => update({ label: value })} />}
       {!invalid && !error && more && (
         <button type="button" className="btn mt-3 w-full" onClick={() => setLimit(limit + 100)}>加载更多记录</button>
       )}

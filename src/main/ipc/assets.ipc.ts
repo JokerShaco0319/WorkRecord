@@ -18,22 +18,26 @@ export function registerAssetsIpc(context: AppContext): void {
     assetsRepo.listByProject(assertId(projectId))
   )
 
+  handle('assets:setPinned', (_event, projectId: number, assetId: number, pinned: boolean) =>
+    assetsRepo.setPinned(assertId(projectId), assertId(assetId), pinned)
+  )
+
   handle('assets:save', (_event, projectId: number, input: AssetInput) =>
     assetsRepo.save(assertId(projectId), input)
   )
 
-  handle('assets:remove', (_event, assetId: number) => assetsRepo.remove(assertId(assetId)))
+  handle('assets:remove', (_event, projectId: number, assetId: number) => assetsRepo.remove(assertId(projectId), assertId(assetId)))
 
-  handle('assets:moveNodes', (_event, moves: { id: number; x: number; y: number }[]) =>
-    assetsRepo.moveNodes(moves)
+  handle('assets:moveNodes', (_event, projectId: number, moves: { id: number; x: number; y: number }[]) =>
+    assetsRepo.moveNodes(assertId(projectId), moves)
   )
 
   handle('assets:saveRelation', (_event, projectId: number, input: AssetRelationInput) =>
     assetsRepo.saveRelation(assertId(projectId), input)
   )
 
-  handle('assets:removeRelation', (_event, relationId: number) =>
-    assetsRepo.removeRelation(assertId(relationId))
+  handle('assets:removeRelation', (_event, projectId: number, relationId: number) =>
+    assetsRepo.removeRelation(assertId(projectId), assertId(relationId))
   )
 
   handle('assets:exportWrenc', async (_event, projectId: number, assetIds: number[]) => {

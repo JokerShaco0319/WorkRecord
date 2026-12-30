@@ -1,3 +1,4 @@
+import { Icon } from '../../components/Ui'
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
 import {
   applySuggestion,
@@ -211,7 +212,7 @@ export default function SmartTextarea({
                 >
                   {item.create ? (
                     <span className="truncate">
-                      ＋ 新建 {symbol}
+                      <Icon name="plus" /> 新建 {symbol}
                       {item.name}
                     </span>
                   ) : (

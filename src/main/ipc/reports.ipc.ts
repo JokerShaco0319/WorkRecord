@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import type { ReportKind } from '@shared/api'
+import type { ReportKind, ReportOptions } from '@shared/api'
 import type { AppContext } from './context'
 import { assertString, handle, showSaveDialog } from './helpers'
 
@@ -10,8 +10,8 @@ export function registerReportsIpc(context: AppContext): void {
     reportsRepo.get(kind, anchorDate)
   )
 
-  handle('reports:generate', (_event, kind: ReportKind, anchorDate: string) =>
-    reportsRepo.generate(kind, anchorDate)
+  handle('reports:generate', (_event, kind: ReportKind, anchorDate: string, options?: ReportOptions) =>
+    reportsRepo.generate(kind, anchorDate, options)
   )
 
   handle(

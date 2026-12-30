@@ -23,15 +23,18 @@ export interface ComposePrefill {
   files: { id: number; name: string; projectId: number }[]
 }
 
-export type RouteState =
+export type SearchTarget = { kind: 'record' | 'todo' | 'file' | 'report' | 'project' | 'asset'; id: number; archived?: boolean }
+
+export type RouteState = { searchTarget?: SearchTarget } & (
   | { page: 'workbench'; compose?: ComposePrefill }
   | { page: 'projects' }
   | { page: 'project-detail'; projectId: number; tab: ProjectTab; assetId?: number }
   | { page: 'reports'; kind?: ReportKind; anchorDate?: string }
   | { page: 'settings' }
+)
 
 export interface ToastApi {
-  show(message: string): void
+  show(message: string, undo?: () => Promise<void>): void
   /** 接受任意异常对象，展示其中文消息 */
   error(error: unknown): void
 }
@@ -71,6 +74,7 @@ export interface ConfirmOptions {
 }
 
 export interface AppActions {
+  activeProjectId?: number
   /** 跳转页面并关闭全部弹窗 */
   navigate(route: RouteState): void
   toast: ToastApi
@@ -84,8 +88,12 @@ export interface AppActions {
   notifyDataChanged(): void
   /** 资产会话每次被锁定时递增 */
   lockVersion: number
+  openDailyReport(date: string): void
+  openLabelManager(): void
+  openRecordTrash(): void
   openGlobalSearch(): void
   openQuickCapture(): void
+  openProjectRecord(projectId: number, fileIds?: number[]): void
   openRecordForm(options?: RecordFormOptions): void
   openTodoForm(options?: TodoFormOptions): void
   openProjectForm(options?: ProjectFormOptions): void

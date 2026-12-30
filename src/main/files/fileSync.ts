@@ -3,7 +3,6 @@ import { lstat, readdir } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DbManager } from '../db/connection'
 import { FilesRepo, type FolderEntry } from '../db/repos/filesRepo'
-import { ProjectsRepo } from '../db/repos/projectsRepo'
 import { SettingsRepo } from '../db/repos/settingsRepo'
 
 const DEBOUNCE_MS = 80
@@ -284,11 +283,11 @@ export async function scanProjectUnlocked(
   projectId: number
 ): Promise<boolean> {
   const fileRoot = new SettingsRepo(dbManager).getAll().fileRoot
-  const project = new ProjectsRepo(dbManager).getById(projectId)
+  const project = dbManager.db.prepare('SELECT name FROM projects WHERE id = ?').get(projectId)
   if (!fileRoot || !project) return false
   let projectDir: string
   try {
-    projectDir = resolveInside(fileRoot, assertSafeSegment(project.name, '项目名称'))
+    projectDir = resolveInside(fileRoot, assertSafeSegment(String(project.name), '项目名称'))
   } catch {
     return false
   }
@@ -326,8 +325,8 @@ export class FileSyncService {
 
   async scanAll(): Promise<boolean> {
     let changed = false
-    for (const project of new ProjectsRepo(this.dbManager).list()) {
-      if (await this.scanProject(project.id)) changed = true
+    for (const project of this.dbManager.db.prepare('SELECT id FROM projects ORDER BY sort_order, id').all()) {
+      if (await this.scanProject(Number(project.id))) changed = true
     }
     return changed
   }

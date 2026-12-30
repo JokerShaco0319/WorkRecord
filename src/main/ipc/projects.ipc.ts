@@ -35,6 +35,11 @@ export function registerProjectsIpc(context: AppContext): void {
     })
   })
 
+  handle('projects:setPinned', (_event, projectId: number, pinned: boolean) => {
+    if (typeof pinned !== 'boolean') throw new Error('置顶状态无效')
+    return projectsRepo.setPinned(assertId(projectId), pinned)
+  })
+
   handle(
     'projects:setStatus',
     (_event, projectId: number, status: ProjectStatus): ProjectSummary =>

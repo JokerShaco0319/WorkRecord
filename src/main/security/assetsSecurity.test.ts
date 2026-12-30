@@ -186,6 +186,7 @@ describe('SecuritySession', () => {
   })
 
   it('剪贴板仅在内容与版本均未变化时清空', () => {
+    session.setup(PASSWORD)
     let board = ''
     const jobs: { fn: () => void; ms: number }[] = []
     const schedule = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => {
@@ -279,7 +280,7 @@ describe('AssetsRepo', () => {
     const c = assets.save(projectId, hardware('C'))
     expect(c).toMatchObject({ x: 50, y: 250 })
 
-    assets.moveNodes([
+    assets.moveNodes(projectId, [
       { id: a.id, x: 123.5, y: -7 },
       { id: b.id, x: Number.NaN, y: 1 }
     ])
@@ -307,10 +308,49 @@ describe('AssetsRepo', () => {
     ).toThrow()
     expect(JSON.stringify(db.db.prepare('SELECT * FROM asset_relations').all())).not.toContain('备份')
 
-    assets.removeRelation(second.id)
+    assets.removeRelation(projectId, second.id)
     expect(assets.listByProject(projectId).relations).toHaveLength(1)
-    assets.remove(b.id)
+    assets.remove(projectId, b.id)
     expect(count('asset_relations')).toBe(0)
+  })
+
+  it('从 v7 升级保留已有密文、关系和坐标，置顶状态可跨会话保存', () => {
+    const a = assets.save(projectId, account('旧账号'))
+    const b = assets.save(projectId, hardware('旧设备'))
+    assets.moveNodes(projectId, [{ id: a.id, x: -31, y: 252 }])
+    assets.saveRelation(projectId, { sourceId: a.id, targetId: b.id, label: '连接' })
+    const before = assets.listByProject(projectId)
+    session.lock()
+    db.db.exec('ALTER TABLE assets DROP COLUMN pinned; DELETE FROM schema_migrations WHERE version >= 8')
+    db.reopen()
+    expect(session.unlock(PASSWORD)).toBe(true)
+    expect(assets.listByProject(projectId)).toEqual(before)
+    assets.setPinned(projectId, a.id, true)
+    session.lock()
+    db.reopen()
+    expect(() => assets.listByProject(projectId)).toThrow(LOCKED)
+    session.unlock(PASSWORD)
+    expect(assets.listByProject(projectId).assets[0]).toEqual({ ...before.assets[0], pinned: true })
+  })
+
+  it('项目独立置顶，拒绝跨项目删除及混合移动并回滚', () => {
+    const other = new ProjectsRepo(db).create({ name: '另一项目' }).id
+    const a = assets.save(projectId, account('常用'))
+    const b = assets.save(other, account('常用'))
+    const c = assets.save(other, hardware('硬件'))
+    const edge = assets.saveRelation(other, { sourceId: b.id, targetId: c.id, label: '管理' })
+    assets.setPinned(projectId, a.id, true)
+    expect(assets.listByProject(projectId).assets[0].pinned).toBe(true)
+    expect(() => assets.setPinned(projectId, b.id, true)).toThrow()
+    expect(() => assets.remove(projectId, b.id)).toThrow()
+    expect(() => assets.removeRelation(projectId, edge.id)).toThrow()
+    expect(() => assets.moveNodes(projectId, [
+      { id: a.id, x: 1, y: 2 }, { id: b.id, x: 3, y: 4 }
+    ])).toThrow()
+    expect(assets.listByProject(projectId).assets[0].x).toBe(a.x)
+    expect(assets.listByProject(other).assets[0].pinned).toBe(false)
+    assets.setPinned(projectId, a.id, false)
+    expect(assets.listByProject(projectId).assets[0].pinned).toBe(false)
   })
 
   it('锁定时所有读写均拒绝', () => {
@@ -319,10 +359,11 @@ describe('AssetsRepo', () => {
       () => assets.listByProject(projectId),
       () => assets.listAllUnlocked(),
       () => assets.save(projectId, account('A')),
-      () => assets.remove(1),
-      () => assets.moveNodes([]),
+      () => assets.setPinned(projectId, 1, true),
+      () => assets.remove(projectId, 1),
+      () => assets.moveNodes(projectId, []),
       () => assets.saveRelation(projectId, { sourceId: 1, targetId: 2, label: 'x' }),
-      () => assets.removeRelation(1),
+      () => assets.removeRelation(projectId, 1),
       () => assets.exportWrenc(projectId, [1]),
       () => assets.inspectWrenc(Buffer.alloc(64)),
       () => assets.importWrenc(projectId, { project: '', entries: [], relations: [] }, {})

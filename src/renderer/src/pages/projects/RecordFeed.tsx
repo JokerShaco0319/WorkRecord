@@ -1,21 +1,24 @@
-import { createPortal } from 'react-dom'
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
+import { Icon } from '../../components/Ui'
+import { ActionMenu } from '../../components/ActionMenu'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { WorkRecordItem } from '@shared/api'
 import { formatDateKey, formatTimeHm } from '@shared/date'
 import { useAppActions } from '../../navigation'
 import { droppedPaths, isFileDrag } from '../workbench/fileDrop'
 
 interface Props {
+  onDaily?: (date: string) => void
   records: WorkRecordItem[]
   /** 显示行内操作并接收电脑文件拖放 */
   editable?: boolean
+  currentFileId?: number
   showProject?: boolean
   onLabel?: (label: string) => void
 }
 
 /** 按日期分组的项目工作记录列表，records 须已按时间排序 */
-export default function RecordFeed({ records, editable = false, showProject, onLabel }: Props) {
-  const { notifyDataChanged, toast, openRecordForm, openFileInfo, confirm, navigate, openTodoForm } = useAppActions()
+export default function RecordFeed({ currentFileId, onDaily, records, editable = false, showProject, onLabel }: Props) {
+  const { notifyDataChanged, toast, openRecordForm, openFileInfo, navigate, openTodoForm } = useAppActions()
   const [dropId, setDropId] = useState<number | null>(null)
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null)
@@ -44,23 +47,18 @@ export default function RecordFeed({ records, editable = false, showProject, onL
     }
   }
 
-  function remove(record: WorkRecordItem): void {
-    confirm({
-      title: '删除工作记录',
-      message: (
-        <>
-          <p className="whitespace-pre-wrap">{record.content}</p>
-          <p className="hint mt-2">同时解除这条记录的文件关联，保留原文件。</p>
-        </>
-      ),
-      confirmLabel: '确认删除',
-      danger: true,
-      onConfirm: async () => {
-        await window.api.records.remove(record.id)
+  async function remove(record: WorkRecordItem) {
+    try {
+      const key = await window.api.records.remove(record.id)
+      notifyDataChanged()
+      toast.show('记录已移至回收站，保留 30 天', async () => {
+        await window.api.records.restore(key)
         notifyDataChanged()
-        toast.show('记录已删除')
-      }
-    })
+        toast.show('已撤销删除')
+      })
+    } catch (cause) {
+      toast.error(cause)
+    }
   }
 
   function dropHandlers(recordId: number) {
@@ -118,7 +116,7 @@ export default function RecordFeed({ records, editable = false, showProject, onL
       title: '再记一条',
       defaults: {
         projectId: record.projectId,
-        kind: record.kind,
+        kind: record.autoKind ? undefined : record.kind,
         date: formatDateKey(now),
         time: formatTimeHm(now),
         content: record.content,
@@ -130,16 +128,18 @@ export default function RecordFeed({ records, editable = false, showProject, onL
   return (
     <div className="record-feed">
       {[...days].map(([date, items]) => (
-        <section key={date} className="mt-3">
-          <h3>
+        <section key={date} data-record-day={date} className="mt-3">
+          <h3 className="flex items-center gap-3">
             <button type="button" className="flex items-center gap-2 text-sm"
               aria-expanded={!collapsed.includes(date)}
               onClick={() => setCollapsed((prev) => prev.includes(date)
                 ? prev.filter((value) => value !== date) : [...prev, date])}>
-              <span aria-hidden="true" className="text-link">{collapsed.includes(date) ? '▸' : '▾'}</span>
+              <span aria-hidden="true" className="text-link"><Icon name={collapsed.includes(date) ? 'right' : 'down'} /></span>
               {date === today && '今天 · '}{date}
               <small className="hint font-normal">{items.length} 条</small>
             </button>
+            {onDaily && <button className="btn-link text-xs" onClick={() => onDaily(date)}
+              title="汇总当天所有工作记录">日报 <Icon name="link" /></button>}
           </h3>
           {!collapsed.includes(date) && items.map((record) => (
             <article
@@ -168,22 +168,23 @@ export default function RecordFeed({ records, editable = false, showProject, onL
                   <div className="ml-auto flex items-center gap-2 text-[13px]">
                     <div className="flex gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                       <button type="button" className="btn-link" onClick={() => edit(record)}>编辑</button>
-                      <button type="button" className="btn-link" onClick={() => void chooseAttachments(record.id)}>＋ 附件</button>
+                      <button type="button" className="btn-link" onClick={() => void chooseAttachments(record.id)}><Icon name="plus" /> 附件</button>
                     </div>
                     <button type="button" className="rounded px-2 text-muted hover:bg-accent-soft"
                       aria-label="更多操作" aria-haspopup="menu" aria-expanded={menu?.id === record.id}
                       onClick={(event) => {
+                        if (menu?.id === record.id) return setMenu(null)
                         const box = event.currentTarget.getBoundingClientRect()
-                        setMenu({ id: record.id, x: box.right - 160, y: box.bottom })
-                      }}>•••</button>
+                        setMenu({ id: record.id, x: box.right - 176, y: box.bottom })
+                      }}><Icon name="more" /></button>
                   </div>
                 )}
               </div>
               <RecordText record={record} onLabel={onLabel}
                 onEdit={editable ? () => edit(record) : undefined} />
-              {record.files.length > 0 && (
+              {record.files.some(file => file.id !== currentFileId) && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {record.files.map((file) => (
+                  {record.files.filter(file => file.id !== currentFileId).map((file) => (
                     <button
                       key={file.id}
                       type="button"
@@ -191,7 +192,7 @@ export default function RecordFeed({ records, editable = false, showProject, onL
                       title={file.missing ? '文件已移走或缺失' : `${file.projectName} / ${file.relPath}`}
                       onClick={() => openFileInfo({ projectId: file.projectId, fileId: file.id })}
                     >
-                      ↗ {file.name}
+                      <Icon name="link" /> {file.name}
                     </button>
                   ))}
                 </div>
@@ -201,7 +202,7 @@ export default function RecordFeed({ records, editable = false, showProject, onL
         </section>
       ))}
       {menu && selected && (
-        <RecordMenu key={selected.id} x={menu.x} y={menu.y} close={() => setMenu(null)}
+        <ActionMenu label="记录操作" key={selected.id} x={menu.x} y={menu.y} close={() => setMenu(null)}
           items={[
             ['编辑记录', () => edit(selected)],
             ['复制内容', () => void navigator.clipboard.writeText(selected.content)
@@ -210,7 +211,7 @@ export default function RecordFeed({ records, editable = false, showProject, onL
             ['转为待办', () => void toTodo(selected)],
             ['添加附件', () => void chooseAttachments(selected.id)],
             ['移动到其他项目', () => openRecordForm({ moveOnly: true, record: selected })],
-            ['删除记录', () => remove(selected)]
+            ['移至回收站', () => remove(selected)]
           ]}
         />
       )}
@@ -244,10 +245,14 @@ function RecordText({ record, onLabel, onEdit }: {
 
   const { parts, extra } = splitLabels(record)
   function tag(label: string, index: number) {
+    const color = record.labelColors?.[label]
+    const text = <>{typeof color === 'string' && color && (
+      <span aria-hidden="true" className="mr-1 inline-block size-2 rounded-full" style={{ backgroundColor: color }} />
+    )}#{label}</>
     return onLabel ? (
       <button type="button" key={index} className="text-link hover:underline"
-        onDoubleClick={(event) => event.stopPropagation()} onClick={() => onLabel(label)}>#{label}</button>
-    ) : <span key={index} className="text-link">#{label}</span>
+        onDoubleClick={(event) => event.stopPropagation()} onClick={() => onLabel(label)}>{text}</button>
+    ) : <span key={index} className="text-link">{text}</span>
   }
   return (
     <>
@@ -260,69 +265,5 @@ function RecordText({ record, onLabel, onEdit }: {
       </button>}
       {!!extra.length && <div className="flex flex-wrap gap-2">{extra.map(tag)}</div>}
     </>
-  )
-}
-
-function RecordMenu({ x, y, items, close }: {
-  x: number
-  y: number
-  items: [string, () => void][]
-  close: () => void
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const element = ref.current!
-    const margin = 12
-    const left = Math.max(margin, Math.min(x, innerWidth - element.offsetWidth - margin))
-    const top = y + element.offsetHeight + margin <= innerHeight
-      ? y
-      : Math.max(margin, y - element.offsetHeight - 8)
-    element.style.left = left + 'px'
-    element.style.top = top + 'px'
-  }, [x, y])
-
-  useEffect(() => {
-    const element = ref.current!
-    const previous = document.activeElement
-    element.querySelector('button')?.focus({ preventScroll: true })
-    function outside(event: Event): void {
-      if (!element.contains(event.target as Node)) close()
-    }
-    window.addEventListener('pointerdown', outside, true)
-    window.addEventListener('blur', close)
-    window.addEventListener('scroll', outside, true)
-    window.addEventListener('resize', close)
-    return () => {
-      window.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('scroll', outside, true)
-      window.removeEventListener('resize', close)
-      if (previous instanceof HTMLElement && document.activeElement === document.body) {
-        previous.focus({ preventScroll: true })
-      }
-    }
-  }, [])
-  return createPortal(
-    <div ref={ref} role="menu" aria-label="记录操作"
-      className="fixed z-[100] max-h-[calc(100dvh-24px)] w-[160px] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' || event.key === 'Tab') {
-          event.stopPropagation()
-          event.preventDefault()
-          close()
-        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault()
-          const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
-          const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-          buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
-        }
-      }}>
-      {items.map(([name, action]) => (
-        <button key={name} type="button" role="menuitem"
-          className={`block h-9 w-full rounded px-3 text-left text-sm hover:bg-accent-soft focus:bg-accent-soft ${name === '删除记录' ? 'text-danger' : ''}`}
-          onClick={() => { close(); action() }}>{name}</button>
-      ))}
-    </div>,
-    document.body
   )
 }

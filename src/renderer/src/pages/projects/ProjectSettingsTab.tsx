@@ -1,3 +1,4 @@
+import { useProjectScroll } from './projectBrowsing'
 import { useState } from 'react'
 import type { ProjectStatus, ProjectSummary } from '@shared/api'
 import { formatDateKey } from '@shared/date'
@@ -6,6 +7,7 @@ import { useAppActions } from '../../navigation'
 
 export default function ProjectSettingsTab({ project }: { project: ProjectSummary }) {
   const { notifyDataChanged, toast, openProjectForm, confirm, navigate } = useAppActions()
+  useProjectScroll(project.id, 'settings')
   const [busy, setBusy] = useState(false)
   const archived = project.status === 2
   const paused = project.status === 1

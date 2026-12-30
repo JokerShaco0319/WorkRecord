@@ -1,3 +1,5 @@
+import { PagedItems } from '../../components/PagedItems'
+import { Icon } from '../../components/Ui'
 import InlineTodo from './InlineTodo'
 import TodoDone from './TodoDone'
 import { useEffect, useState, type DragEvent } from 'react'
@@ -12,7 +14,7 @@ const QUADRANTS: readonly QuadrantIndex[] = [0, 1, 2, 3]
 /** 待办拖拽专用类型，与文件拖入互不干扰 */
 const DRAG_TYPE = 'application/x-workrecord-todo'
 
-export default function TodoBoard() {
+export default function TodoBoard({ todoTarget }: { todoTarget?: { id: number; archived?: boolean } }) {
   const { dataVersion, notifyDataChanged, toast, openTodoForm, confirm, openRecordForm } = useAppActions()
   const [drafts, setDrafts] = useState(['', '', '', ''])
   const [adding, setAdding] = useState<QuadrantIndex | null>(null)
@@ -20,6 +22,13 @@ export default function TodoBoard() {
   const [todos, setTodos] = useState<TodoItem[]>([])
   const [archivedCount, setArchivedCount] = useState(0)
   const [showArchive, setShowArchive] = useState(false)
+  const [archiveFocus, setArchiveFocus] = useState<number>()
+  useEffect(() => {
+    if (todoTarget) {
+      setArchiveFocus(todoTarget.archived ? todoTarget.id : undefined)
+      setShowArchive(!!todoTarget.archived)
+    }
+  }, [todoTarget])
   const [overQuadrant, setOverQuadrant] = useState<QuadrantIndex | null>(null)
 
   useEffect(() => {
@@ -77,7 +86,8 @@ export default function TodoBoard() {
   }
 
   if (showArchive) {
-    return <TodoArchivePanel archivedCount={archivedCount} onBack={() => setShowArchive(false)} />
+    return <TodoArchivePanel key={archiveFocus} focusId={archiveFocus} archivedCount={archivedCount}
+      onBack={() => { setShowArchive(false); setArchiveFocus(undefined) }} />
   }
 
   const today = formatDateKey(new Date())
@@ -170,13 +180,14 @@ export default function TodoBoard() {
           </button>
         )}
         <button type="button" className="btn btn-primary" onClick={() => openTodoForm()}>
-          ＋ 新建待办
+          <Icon name="plus" /> 新建待办
         </button>
       </div>
 
       {completed && todos.some((t) => t.id === completed.id && t.done) && (
         <TodoDone todo={completed} dismiss={() => setCompleted(null)} />
       )}
+      {todos.length === 0 && <p className="hint mt-2">选择象限中的「添加」快速安排待办，拖动待办可更换象限。</p>}
       <div className="mt-3 grid grid-cols-1 gap-3 min-[760px]:grid-cols-2">
         {QUADRANTS.map((quadrant) => {
           const list = todos.filter((todo) => todo.quadrant === quadrant)
@@ -201,10 +212,11 @@ export default function TodoBoard() {
                 <button
                   type="button"
                   className="btn-link text-[13px]"
+                  aria-label={QUADRANT_LABELS[quadrant] + (adding === quadrant ? '收起输入框' : '添加待办')}
                   aria-expanded={adding === quadrant}
                   onClick={() => setAdding(adding === quadrant ? null : quadrant)}
                 >
-                  {adding === quadrant ? '收起' : drafts[quadrant] ? '继续输入' : '＋ 添加'}
+                  {adding === quadrant ? '收起' : drafts[quadrant] ? '继续输入' : <> <Icon name="plus" /> 添加</>}
                 </button>
               </div>
 
@@ -218,16 +230,16 @@ export default function TodoBoard() {
                   close={() => setAdding(null)}
                 />
               )}
-              {list.filter((todo) => !todo.done).map(renderItem)}
+              <PagedItems items={list.filter(todo => !todo.done)} target={todoTarget} render={renderItem} />
               {finished.length > 0 && (
                 <details className="mt-2 border-t border-line pt-2" data-action="completed-todos">
                   <summary className="cursor-pointer text-[13px] text-muted">
                     已完成 {finished.length} · 今天 {finished.filter((t) => t.completedDate === today).length}
                   </summary>
-                  {finished.map(renderItem)}
+                  <PagedItems items={finished} target={todoTarget} render={renderItem} />
                 </details>
               )}
-              {list.length === 0 && adding !== quadrant && <p className="hint mt-2">暂无待办</p>}
+              {todos.length > 0 && list.length === 0 && adding !== quadrant && <p className="hint mt-2">暂无待办</p>}
             </section>
           )
         })}

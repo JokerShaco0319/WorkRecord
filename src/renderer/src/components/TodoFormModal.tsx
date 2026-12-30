@@ -1,3 +1,4 @@
+import { Icon } from './Ui'
 import { useState, type FormEvent } from 'react'
 import type { QuadrantIndex } from '@shared/api'
 import { QUADRANT_LABELS } from '@shared/icons'
@@ -63,7 +64,7 @@ export default function TodoFormModal({
           <button type="button" className="btn-link justify-self-start"
             onClick={() => void window.api.records.get(todo.sourceRecordId!)
               .then((record) => openRecordForm({ record })).catch(toast.error)}>
-            查看来源记录 →
+            查看来源记录 <Icon name="right" />
           </button>
         )}
         <label className="field">

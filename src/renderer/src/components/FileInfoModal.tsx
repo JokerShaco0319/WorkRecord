@@ -1,10 +1,10 @@
+import { PageBar } from './PagedItems'
 import { useEffect, useRef, useState } from 'react'
-import type { ProjectFileItem, WorkRecordItem } from '@shared/api'
+import RecordFeed from '../pages/projects/RecordFeed'
+import type { PagedResult, ProjectFileItem, WorkRecordItem } from '@shared/api'
 import { useAppActions } from '../navigation'
+import FilePreviewModal from '../pages/projects/FilePreviewModal'
 import Modal, { useSubmit } from './Modal'
-
-/** 无项目归属记录的附件由主进程存入此项目 */
-const DAILY_PROJECT_NAME = '日常资料'
 
 interface Props {
   projectId: number
@@ -21,7 +21,7 @@ interface FileDetail {
 }
 
 interface Linking {
-  candidates: WorkRecordItem[]
+  page: number
   selected: Set<number>
   keyword: string
 }
@@ -43,7 +43,8 @@ export default function FileInfoModal({
   linking: startInLinking,
   onClose
 }: Props) {
-  const { dataVersion, notifyDataChanged, toast, navigate, openRecordForm } = useAppActions()
+  const { dataVersion, notifyDataChanged, toast, navigate, activeProjectId, openProjectRecord } = useAppActions()
+  const [preview, setPreview] = useState(false)
   const [detail, setDetail] = useState<FileDetail | null>(null)
   const [loadError, setLoadError] = useState('')
   const [linking, setLinking] = useState<Linking | null>(null)
@@ -68,31 +69,38 @@ export default function FileInfoModal({
     }
   }, [projectId, fileId, dataVersion])
 
-  async function startLinking(projectName: string): Promise<void> {
-    try {
-      const lists = await Promise.all([
-        window.api.records.list({ projectId }),
-        projectName === DAILY_PROJECT_NAME
-          ? window.api.records.list({ projectId: null })
-          : Promise.resolve([]),
-        window.api.files.listFileRecords(fileId)
-      ])
-      // 保存时整体替换关联，因此已关联的记录（可能属于其他项目）必须在列表中
-      const linked = lists[2]
-      const merged = new Map(lists.flat().map((record) => [record.id, record]))
-      const candidates = [...merged.values()].sort((a, b) =>
-        `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
-      )
-      setLinking({ candidates, selected: new Set(linked.map((record) => record.id)), keyword: '' })
-    } catch (cause) {
-      toast.error(cause)
-    }
+  function startLinking(): void {
+    if (!detail) return
+    setLinking({ page: 1, selected: new Set(detail.records.map(record => record.id)), keyword: '' })
   }
+
+  const [result, setResult] = useState<PagedResult<WorkRecordItem> | null>(null)
+  const page = linking?.page
+  const keyword = linking?.keyword
+  useEffect(() => {
+    setResult(null)
+    if (page === undefined || keyword === undefined) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      window.api.files.linkCandidates(fileId, keyword, page).then(next => {
+        if (!cancelled) setResult(next)
+      }).catch(cause => {
+        if (!cancelled) {
+          setLinking(null)
+          toast.error(cause)
+        }
+      })
+    }, keyword ? 120 : 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [fileId, keyword, page, toast])
 
   useEffect(() => {
     if (!startInLinking || !detail || autoLinked.current) return
     autoLinked.current = true
-    void startLinking(detail.projectName)
+    startLinking()
   }, [startInLinking, detail])
 
   if (!detail || loadError) {
@@ -106,7 +114,11 @@ export default function FileInfoModal({
   const { file, projectName, records } = detail
   const folderPath = file.relPath.split('/').slice(0, -1)
 
-  function writeDaily(): void {
+  function recordWithFile(): void {
+    if (activeProjectId !== undefined) {
+      openProjectRecord(file.projectId, [file.id])
+      return
+    }
     navigate({
       page: 'workbench',
       compose: {
@@ -137,19 +149,21 @@ export default function FileInfoModal({
     })
   }
 
-  const keyword = linking?.keyword.trim().toLowerCase() ?? ''
 
-  return (
+  const openFile = () => void window.api.files.open(fileId).then(() => notifyDataChanged()).catch(toast.error)
+  return <>
     <Modal title={file.name} onClose={onClose} width={620}>
       <p className="hint">{[projectName, ...folderPath].join(' / ')}</p>
       {file.missing && <p className="form-error mt-1">文件已移走或缺失</p>}
 
       <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="btn btn-sm" autoFocus={!startInLinking}
+          onClick={() => setPreview(true)}>预览（空格）</button>
         <button
           type="button"
           className="btn btn-sm"
           disabled={file.missing}
-          onClick={() => void window.api.files.open(fileId).catch(toast.error)}
+          onClick={openFile}
         >
           打开文件
         </button>
@@ -165,11 +179,11 @@ export default function FileInfoModal({
           type="button"
           className="btn btn-sm"
           disabled={linking !== null}
-          onClick={() => void startLinking(projectName)}
+          onClick={startLinking}
         >
           管理已有记录关联
         </button>
-        <button type="button" className="btn btn-sm" onClick={writeDaily}>
+        <button type="button" className="btn btn-sm" disabled={linking !== null} onClick={recordWithFile}>
           用此文件写日报
         </button>
       </div>
@@ -182,14 +196,13 @@ export default function FileInfoModal({
             autoFocus
             placeholder="搜索工作内容或日期"
             value={linking.keyword}
-            onChange={(event) => setLinking({ ...linking, keyword: event.target.value })}
+            onChange={(event) => setLinking({ ...linking, page: 1, keyword: event.target.value })}
           />
-          <div className="mt-2 max-h-[40vh] overflow-y-auto">
-            {linking.candidates
-              .filter((record) =>
-                `${record.date} ${record.content}`.toLowerCase().includes(keyword)
-              )
-              .map((record) => (
+          {result && <PageBar count={result.total} size={result.pageSize} page={result.page - 1}
+            change={next => setLinking({ ...linking, page: next + 1 })} />}
+          <div key={linking.page} className="mt-2 max-h-[40vh] overflow-y-auto">
+            {!result && <p className="hint">正在加载…</p>}
+            {result?.items.map(record => (
                 <label
                   key={record.id}
                   className="flex items-start gap-2.5 border-b border-line py-2.5"
@@ -206,7 +219,7 @@ export default function FileInfoModal({
                   </span>
                 </label>
               ))}
-            {linking.candidates.length === 0 && <p className="hint">该项目暂无工作记录</p>}
+            {result?.total === 0 && <p className="hint">{keyword ? '没有匹配的记录' : '该项目暂无工作记录'}</p>}
           </div>
           {error && (
             <p className="form-error mt-2" role="alert">
@@ -214,7 +227,7 @@ export default function FileInfoModal({
             </p>
           )}
           <div className="modal-actions">
-            <small className="hint mr-auto">取消勾选可解除关联</small>
+            <small className="hint mr-auto">已选 {linking.selected.size} 条 · 取消勾选可解除关联</small>
             <button type="button" className="btn" onClick={() => setLinking(null)}>
               取消
             </button>
@@ -225,21 +238,12 @@ export default function FileInfoModal({
         </section>
       ) : (
         <section className="mt-5">
-          <h3>关联工作 · {records.length}</h3>
-          {records.map((record) => (
-            <div key={record.id} className="border-b border-line py-2.5">
-              <p className="whitespace-pre-wrap">{record.content}</p>
-              <div className="flex items-center justify-between gap-2">
-                <small className="hint">{recordMeta(record)}</small>
-                <button type="button" className="btn-link" onClick={() => openRecordForm({ record })}>
-                  编辑
-                </button>
-              </div>
-            </div>
-          ))}
+          <h3>关联记录时间线 · {records.length}</h3>
+          <RecordFeed currentFileId={fileId} records={records} editable showProject />
           {records.length === 0 && <p className="hint mt-1">暂无关联的工作记录</p>}
         </section>
       )}
     </Modal>
-  )
+    {preview && <FilePreviewModal file={file} close={() => setPreview(false)} open={openFile} />}
+  </>
 }

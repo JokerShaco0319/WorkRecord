@@ -1,0 +1,4 @@
+export const MIGRATION_005_SQL = `
+ALTER TABLE work_labels ADD COLUMN work_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE work_records ADD COLUMN auto_kind INTEGER NOT NULL DEFAULT 0;
+`

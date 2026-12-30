@@ -1,4 +1,6 @@
+import { switchTab } from '../../components/Ui'
 /** 系统设置：数据目录、备份恢复、密码与安全、快捷键与常规 */
+import { clearProjectPositions } from '../projects/projectBrowsing'
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { BackupEntry, BackupTrigger } from '@shared/api'
 import { formatDateKey, formatTimeHm } from '@shared/date'
@@ -45,12 +47,13 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="系统设置" />
-      <div className="settings-tabs" role="tablist" aria-label="设置分组">
+      <div className="settings-tabs" role="tablist" onKeyDown={switchTab} aria-label="设置分组">
         {TABS.map((label, index) => (
           <button
             key={label}
             type="button"
             role="tab"
+            tabIndex={tab === index ? 0 : -1}
             aria-selected={tab === index}
             data-action={`settings-tab-${index}`}
             className="settings-tab"
@@ -299,6 +302,7 @@ function BackupTab() {
       danger: true,
       onConfirm: async () => {
         const { restoredRecords } = await window.api.backups.restore(entry.fileName)
+        clearProjectPositions()
         notifyDataChanged()
         toast.show(`已恢复备份，共 ${restoredRecords} 条工作记录`)
       }
@@ -353,7 +357,7 @@ function BackupTab() {
 
       {loadError && <p className="form-error mt-3">{loadError}</p>}
       {!backups && !loadError && <p className="hint mt-3">正在加载…</p>}
-      {backups?.length === 0 && <p className="hint mt-3">暂无备份</p>}
+      {backups?.length === 0 && <p className="hint mt-3">尚无备份，建议在迁移或恢复数据前先创建备份。</p>}
       {backups && backups.length > 0 && (
         <ul className="mt-3">
           {backups.map((entry) => (
@@ -456,7 +460,7 @@ function SecurityActions() {
       <section className="setting-row">
         <div>
           <h2>统一密码</h2>
-          <p className="hint">工作库已解锁，所有项目共用一次解锁。</p>
+          <p className="hint">工作库已解锁。离开或切换项目时自动锁定资产。</p>
         </div>
         <div className="setting-actions">
           <button type="button" className="btn" onClick={() => setDialog('password')}>

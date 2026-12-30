@@ -17,16 +17,18 @@ interface Filters {
 const EMPTY_FILTERS: Filters = { keyword: '', project: 'all', quadrant: '', month: '' }
 
 interface Props {
+  focusId?: number
   archivedCount: number
   onBack: () => void
 }
 
-export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
+export default function TodoArchivePanel({ archivedCount, onBack, focusId }: Props) {
   const { dataVersion, notifyDataChanged, toast } = useAppActions()
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [selected, setSelected] = useState<number[]>([])
   const [restoring, setRestoring] = useState(false)
   const [page, setPage] = useState(1)
+  const [locating, setLocating] = useState(focusId)
   const [result, setResult] = useState<PagedResult<TodoItem> | null>(null)
   const [months, setMonths] = useState<string[]>([])
   const [projects, setProjects] = useState<ProjectSummary[]>([])
@@ -59,10 +61,15 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
         quadrant: quadrant === '' ? undefined : (Number(quadrant) as QuadrantIndex),
         month: month || undefined,
         page,
+        focusId: locating,
         pageSize: PAGE_SIZE
       })
       .then((next) => {
         if (cancelled) return
+        if (locating !== undefined) {
+          setPage(next.page)
+          setLocating(undefined)
+        }
         const lastPage = Math.max(1, Math.ceil(next.total / PAGE_SIZE))
         if (next.page > lastPage) setPage(lastPage)
         else setResult(next)
@@ -71,7 +78,7 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
     return () => {
       cancelled = true
     }
-  }, [filters, page, dataVersion, toast])
+  }, [filters, page, dataVersion, toast, locating])
 
   useEffect(() => {
     setSelected([])
@@ -168,7 +175,7 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
           ))}
         </select>
         <button type="button" className="btn" onClick={() => update(EMPTY_FILTERS)}>
-          重置
+          清空筛选
         </button>
       </div>
 
@@ -187,7 +194,7 @@ export default function TodoArchivePanel({ archivedCount, onBack }: Props) {
       <div className="mt-2">
         {result?.items.map((todo) => (
           <div
-            key={todo.id}
+            key={todo.id} data-todo={todo.id}
             className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 border-b border-line py-2"
           >
             <input type="checkbox" checked={selected.includes(todo.id)} disabled={restoring}

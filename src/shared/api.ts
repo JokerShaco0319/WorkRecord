@@ -105,6 +105,7 @@ export interface ProjectInput {
 }
 
 export interface ProjectSummary {
+  pinned: boolean
   id: number
   name: string
   description: string
@@ -140,6 +141,32 @@ export interface RecordFileRef {
   missing: boolean
 }
 
+export interface LabelSettings {
+  workKind?: string
+  name: string
+  color: string
+  favorite: boolean
+}
+
+export interface WorkLabel extends LabelSettings {
+  id: number
+  count: number
+  trashed: number
+  recent: number
+}
+
+export interface TrashKey {
+  id: number
+  deletedAt: number
+}
+
+export interface TrashedRecord extends TrashKey {
+  date: string
+  content: string
+  projectName: string | null
+  expiresAt: number
+}
+
 export interface WorkRecordItem {
   id: number
   projectId: number | null
@@ -148,10 +175,12 @@ export interface WorkRecordItem {
   time: string
   /** 空字符串表示未分类 */
   kind: string
+  autoKind?: boolean
   /** 0 ~ 100 */
   progress: number | null
   content: string
   labels: string[]
+  labelColors?: Record<string, string>
   files: RecordFileRef[]
   createdAt: string
   updatedAt: string
@@ -165,6 +194,8 @@ export interface WorkRecordInput {
   date: string
   /** 省略时取当前时间 */
   time?: string
+  /** 新建时省略类型即按标签匹配，显式空字符串表示手动未分类 */
+  autoKind?: boolean
   kind?: string
   progress?: number | null
   content: string
@@ -224,6 +255,8 @@ export interface TodoInput {
 }
 
 export interface TodoArchiveFilter {
+  /** 从全局搜索进入时定位目标所在页 */
+  focusId?: number
   keyword?: string
   /** 省略表示全部，null 表示仅个人待办 */
   projectId?: number | null
@@ -255,6 +288,11 @@ export interface FolderNode {
   isAttachmentRoot: boolean
   children: FolderNode[]
 }
+
+export type FilePreview =
+  | { kind: 'missing' | 'unsupported' | 'large' | 'error'; message: string }
+  | { kind: 'text'; text: string; truncated: boolean }
+  | { kind: 'image' | 'pdf'; bytes: Uint8Array; mime: string }
 
 export interface ProjectFileItem {
   id: number
@@ -319,6 +357,7 @@ export interface SecurityStatus {
 }
 
 export interface AssetItem {
+  pinned: boolean
   id: number
   projectId: number
   subtypeId: number
@@ -335,7 +374,7 @@ export interface AssetItem {
   secret: string | null
   /** 自定义属性 [属性名, 属性值] */
   properties: [string, string][]
-  /** 是否明文显示此条目的字段 */
+  /** 是否允许限时查看此条目的字段 */
   visible: boolean
   x: number
   y: number
@@ -422,9 +461,33 @@ export interface WrencImportResult {
 
 // ---------------------------------------------------------------- 工作报告
 
-export type ReportKind = 'weekly' | 'monthly'
+export type ReportKind = 'daily' | 'weekly' | 'monthly'
+export interface ReportRecord {
+  id: number
+  projectId: number | null
+  project: string
+  date: string
+  content: string
+  tags: { id: number; name: string }[]
+}
+
+export interface ReportOptions {
+  excludedProjects?: number[]
+  excludedTags?: number[]
+  excludedRecords?: number[]
+  excludeUnassigned?: boolean
+  hideDate?: boolean
+  hideTags?: boolean
+  planIds?: number[]
+  group: 'project' | 'date' | 'kind' | 'tag'
+  template: string
+  line: string
+}
 
 export interface WorkReportDoc {
+  records: ReportRecord[]
+  pendingTodos: { id: number; content: string; project: string }[]
+  options: ReportOptions
   kind: ReportKind
   periodStart: string
   periodEnd: string
@@ -445,6 +508,8 @@ export interface WorkReportDoc {
 
 // ---------------------------------------------------------------- 搜索与备份
 
+export type SearchLimits = Partial<Record<GlobalSearchHit['kind'], number>>
+
 interface SearchHitBase {
   id: number
   title: string
@@ -457,7 +522,7 @@ export type GlobalSearchHit =
   | (SearchHitBase & { kind: 'project' })
   | (SearchHitBase & { kind: 'record'; date: string })
   | (SearchHitBase & { kind: 'todo'; archived: boolean })
-  | (SearchHitBase & { kind: 'file' })
+  | (SearchHitBase & { kind: 'file'; folderId: number })
   | (SearchHitBase & { kind: 'asset' })
   | (SearchHitBase & { kind: 'report'; reportKind: ReportKind; periodStart: string })
 
@@ -504,18 +569,33 @@ export interface WorkRecordApi {
     getOverview(projectId: number): Promise<ProjectOverview>
     create(input: ProjectInput): Promise<ProjectSummary>
     update(projectId: number, input: ProjectInput): Promise<ProjectSummary>
+    setPinned(projectId: number, pinned: boolean): Promise<ProjectSummary>
     setStatus(projectId: number, status: ProjectStatus): Promise<ProjectSummary>
   }
   records: {
     get(id: number): Promise<WorkRecordItem>
+    history(filter: WorkRecordFilter & { projectId: number; month?: string }): Promise<{
+      records: WorkRecordItem[]
+      months: { month: string; count: number; latest: string }[]
+      labels: string[]
+      kinds: string[]
+    }>
     list(filter?: WorkRecordFilter): Promise<WorkRecordItem[]>
     create(input: WorkRecordInput): Promise<WorkRecordItem>
     update(recordId: number, input: WorkRecordInput): Promise<WorkRecordItem>
-    remove(recordId: number): Promise<void>
+    remove(recordId: number): Promise<TrashKey>
+    trash(): Promise<TrashedRecord[]>
+    restore(key: TrashKey): Promise<void>
+    purge(keys: TrashKey[]): Promise<void>
     listLabels(): Promise<string[]>
+    labelStats(): Promise<WorkLabel[]>
+    saveLabel(id: number | null, settings: LabelSettings): Promise<void>
+    mergeLabel(id: number, targetId: number): Promise<void>
+    cleanLabels(ids: number[]): Promise<number>
     addAttachments(recordId: number, paths: string[]): Promise<WorkRecordItem>
   }
   todos: {
+    get(id: number): Promise<TodoItem>
     bySource(recordId: number): Promise<TodoItem | null>
     setArchived(ids: number[], archived: boolean): Promise<void>
     listActive(): Promise<TodoItem[]>
@@ -549,8 +629,10 @@ export interface WorkRecordApi {
     deleteFiles(fileIds: number[]): Promise<void>
     toggleFavorite(fileId: number): Promise<ProjectFileItem>
     setTags(fileIds: number[], tags: string[], mode: 'replace' | 'append'): Promise<void>
+    linkCandidates(fileId: number, keyword: string, page: number): Promise<PagedResult<WorkRecordItem>>
     listFileRecords(fileId: number): Promise<WorkRecordItem[]>
     setFileRecords(fileId: number, recordIds: number[]): Promise<void>
+    preview(fileId: number): Promise<FilePreview>
     open(fileId: number): Promise<void>
     reveal(fileId: number): Promise<void>
     /** 省略 projectId 时扫描全部项目 */
@@ -576,12 +658,13 @@ export interface WorkRecordApi {
     onLocked(listener: () => void): () => void
   }
   assets: {
+    setPinned(projectId: number, assetId: number, pinned: boolean): Promise<void>
     listByProject(projectId: number): Promise<ProjectAssetBundle>
     save(projectId: number, input: AssetInput): Promise<AssetItem>
-    remove(assetId: number): Promise<void>
-    moveNodes(moves: { id: number; x: number; y: number }[]): Promise<void>
+    remove(projectId: number, assetId: number): Promise<void>
+    moveNodes(projectId: number, moves: { id: number; x: number; y: number }[]): Promise<void>
     saveRelation(projectId: number, input: AssetRelationInput): Promise<AssetRelationItem>
-    removeRelation(relationId: number): Promise<void>
+    removeRelation(projectId: number, relationId: number): Promise<void>
     exportWrenc(projectId: number, assetIds: number[]): Promise<{ savedPath: string | null }>
     /** 省略 filePath 时弹出文件选择框 */
     inspectWrenc(filePath?: string, password?: string): Promise<WrencInspectResult | null>
@@ -594,7 +677,7 @@ export interface WorkRecordApi {
   }
   reports: {
     get(kind: ReportKind, anchorDate: string): Promise<WorkReportDoc>
-    generate(kind: ReportKind, anchorDate: string): Promise<WorkReportDoc>
+    generate(kind: ReportKind, anchorDate: string, options?: ReportOptions): Promise<WorkReportDoc>
     saveDraft(
       kind: ReportKind,
       periodStart: string,
@@ -606,7 +689,7 @@ export interface WorkRecordApi {
     activeDates(month: string): Promise<string[]>
   }
   search: {
-    query(keyword: string): Promise<GlobalSearchHit[]>
+    query(keyword: string, limits?: SearchLimits): Promise<GlobalSearchHit[]>
   }
   backups: {
     list(): Promise<BackupEntry[]>

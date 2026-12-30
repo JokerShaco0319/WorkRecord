@@ -1,19 +1,22 @@
 import type { SQLInputValue } from 'node:sqlite'
-import type { RecordFileRef, WorkRecordFilter, WorkRecordInput, WorkRecordItem } from '@shared/api'
+import type { TrashKey, TrashedRecord, RecordFileRef, WorkRecordFilter, WorkRecordInput, WorkRecordItem } from '@shared/api'
 import { formatTimeHm, isDateKey } from '@shared/date'
 import type { DbManager } from '../connection'
+import { extractLabels, mappedKind, recordLabels } from '@shared/labelKind'
+import { LabelsRepo } from './labelsRepo'
 import { includesText, ProjectsRepo } from './projectsRepo'
 
-const LABEL_PATTERN = /#([^\s#，。；、,;]+)/g
+const RETENTION_MS = 30 * 86400000
 
-export function extractLabels(content: string): string[] {
-  return [...new Set(Array.from(content.matchAll(LABEL_PATTERN), (match) => match[1]))]
-}
+export { extractLabels } from '@shared/labelKind'
 
 export type RecordListFilter = Omit<WorkRecordFilter, 'projectId'> & {
   /** 省略表示全部项目，null 或 'unassigned' 表示仅未归属项目 */
+  tagsOnly?: boolean
   projectId?: number | null | 'unassigned'
 }
+
+type LabelRef = { name: string; color: string }
 
 interface RecordRow {
   id: number
@@ -22,6 +25,7 @@ interface RecordRow {
   work_date: string
   work_time: string
   kind: string
+  auto_kind: number
   progress: number | null
   content: string
   created_at: string
@@ -29,9 +33,9 @@ interface RecordRow {
 }
 
 const SELECT_SQL = `
-SELECT r.id, r.project_id, p.name AS project_name, r.work_date, r.work_time, r.kind, r.progress,
+SELECT r.id, r.project_id, p.name AS project_name, r.work_date, r.work_time, r.kind, r.auto_kind, r.progress,
   r.content, r.created_at, r.updated_at
-FROM work_records r
+FROM active_work_records r
 LEFT JOIN projects p ON p.id = r.project_id`
 
 function checkProgress(progress: number | null): number | null {
@@ -56,7 +60,45 @@ function groupById<T>(pairs: [number, T][]): Map<number, T[]> {
 export class RecordsRepo {
   constructor(private readonly dbManager: DbManager) {}
 
-  list(filter: RecordListFilter = {}): WorkRecordItem[] {
+  history(filter: WorkRecordFilter & { projectId: number; month?: string }) {
+    const db = this.dbManager.db
+    const labels = db.prepare(`
+      SELECT DISTINCT wl.name FROM active_work_records r
+      JOIN record_labels rl ON rl.record_id = r.id JOIN work_labels wl ON wl.id = rl.label_id
+      WHERE r.project_id = ? ORDER BY wl.name
+    `).all(filter.projectId).map(row => String(row.name))
+    const kinds = db.prepare(
+      'SELECT DISTINCT kind FROM active_work_records WHERE project_id = ? ORDER BY kind'
+    ).all(filter.projectId).map(row => String(row.kind))
+
+    const { where, params } = this.conditions(filter)
+    const keyword = filter.keyword?.trim()
+    if (keyword) {
+      where.push(`(instr(lower(r.content), lower(?)) OR EXISTS (
+        SELECT 1 FROM record_labels rl JOIN work_labels wl ON wl.id = rl.label_id
+        WHERE rl.record_id = r.id AND instr(lower(wl.name), lower(?))
+      ))`)
+      params.push(keyword, keyword)
+    }
+    const months = db.prepare(`
+      SELECT substr(r.work_date,1,7) AS month, count(*) AS count, max(r.work_date) AS latest
+      FROM active_work_records r WHERE ${where.join(' AND ')}
+      GROUP BY month ORDER BY month DESC
+    `).all(...params).map(row => ({
+      month: String(row.month), count: Number(row.count), latest: String(row.latest)
+    }))
+    const month = filter.month || months[0]?.month
+    if (!month || !months.some(item => item.month === month)) {
+      return { months, labels, kinds, records: [] }
+    }
+    const rows = db.prepare(`${SELECT_SQL}
+      WHERE ${where.join(' AND ')} AND r.work_date BETWEEN ? AND ?
+      ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC
+    `).all(...params, month + '-01', month + '-31') as unknown as RecordRow[]
+    return { months, labels, kinds, records: this.hydrate(rows, this.labelsOf(rows.map(r => r.id))) }
+  }
+
+  private conditions(filter: RecordListFilter) {
     const where: string[] = []
     const params: SQLInputValue[] = []
     const add = (clause: string, ...values: SQLInputValue[]): void => {
@@ -81,28 +123,67 @@ export class RecordsRepo {
       )
     }
 
-    const keyword = filter.keyword?.trim()
+    return { where, params }
+  }
+
+  list(filter: RecordListFilter = {}): WorkRecordItem[] {
+    const { where, params } = this.conditions(filter)
+    if (filter.tagsOnly) {
+      const ids = this.dbManager.db.prepare('SELECT id, name FROM work_labels').all()
+        .filter(row => includesText(String(row.name), filter.keyword ?? '')).map(row => row.id)
+      if (!ids.length) return []
+      where.push(`EXISTS (SELECT 1 FROM record_labels t WHERE t.record_id = r.id
+        AND t.label_id IN (SELECT value FROM json_each(?)))`)
+      params.push(JSON.stringify(ids))
+    }
+    const keyword = filter.tagsOnly ? '' : filter.keyword?.trim()
+    if (keyword) {
+      // 先按编号匹配项目及标签，仅为最终命中页读取标签、附件和正文。
+      const contentMatch = /[\p{Cased}]/u.test(keyword) ? 'wr_contains(r.content, ?)' : 'instr(r.content, ?)'
+      where.push(`(${contentMatch}
+        OR r.project_id IN (SELECT id FROM projects WHERE wr_contains(name, ?))
+        OR r.id IN (SELECT record_id FROM record_labels WHERE label_id IN (SELECT id FROM work_labels WHERE wr_contains(name, ?))))`)
+      const term = keyword.toLowerCase()
+      params.push(term, term, term)
+    }
     let sql = SELECT_SQL
     if (where.length > 0) sql += ` WHERE ${where.join(' AND ')}`
     sql += ' ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC'
-    // 有关键词时需先匹配再截断
-    if (!keyword && filter.limit !== undefined) {
+    if (filter.limit !== undefined) {
       sql += ' LIMIT ?'
       params.push(filter.limit)
     }
+    const rows = this.dbManager.db.prepare(sql).all(...params) as unknown as RecordRow[]
+    return this.hydrate(rows, this.labelsOf(rows.map(row => row.id)))
+  }
 
-    let rows = this.dbManager.db.prepare(sql).all(...params) as unknown as RecordRow[]
-    const labels = this.labelsOf(rows.map((row) => row.id))
-    if (keyword) {
-      rows = rows.filter(
-        (row) =>
-          includesText(row.content, keyword) ||
-          includesText(row.project_name, keyword) ||
-          (labels.get(row.id) ?? []).some((label) => includesText(label, keyword))
-      )
-      if (filter.limit !== undefined) rows = rows.slice(0, filter.limit)
+  linkedToFile(fileId: number): WorkRecordItem[] {
+    const rows = this.dbManager.db.prepare(`${SELECT_SQL}
+      WHERE r.id IN (SELECT record_id FROM record_files WHERE file_id = ?)
+      ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC`).all(fileId) as unknown as RecordRow[]
+    return this.hydrate(rows, this.labelsOf(rows.map(row => row.id)))
+  }
+
+  linkCandidates(fileId: number, dailyName: string, keyword: string, page: number) {
+    const db = this.dbManager.db
+    const file = db.prepare(`SELECT f.project_id, p.name FROM project_files f
+      JOIN projects p ON p.id = f.project_id WHERE f.id = ?`).get(fileId)
+    if (!file) throw new Error('文件不存在')
+    const args: SQLInputValue[] = [Number(file.project_id), fileId]
+    // 已有关联可能来自其他项目，也应允许解除；无归属记录通过日常资料选择。
+    let where = `(r.project_id = ? ${file.name === dailyName ? 'OR r.project_id IS NULL' : ''}
+      OR r.id IN (SELECT record_id FROM record_files WHERE file_id = ?))`
+    if (keyword.trim()) {
+      where += " AND wr_contains(r.work_date || ' ' || r.content, ?)"
+      args.push(keyword.trim().toLowerCase())
     }
-    return this.hydrate(rows, labels)
+    const total = Number(db.prepare('SELECT COUNT(*) AS n FROM active_work_records r WHERE ' + where).get(...args)?.n)
+    const pageSize = 50
+    const current = Math.max(1, Math.min(page, Math.ceil(total / pageSize)))
+    const rows = db.prepare(`${SELECT_SQL} WHERE ${where}
+      ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC LIMIT ? OFFSET ?`)
+      .all(...args, pageSize, (current - 1) * pageSize) as unknown as RecordRow[]
+    return { total, pageSize, page: current, items: this.hydrate(rows, this.labelsOf(rows.map(row => row.id))) }
   }
 
   getById(id: number): WorkRecordItem | null {
@@ -112,27 +193,39 @@ export class RecordsRepo {
     return row ? this.hydrate([row], this.labelsOf([id]))[0] : null
   }
 
+  private inferKind(names: string[]): string {
+    if (!names.length) return ''
+    const rows = this.dbManager.db.prepare(`
+      SELECT name, work_kind FROM work_labels
+      WHERE name IN (SELECT value FROM json_each(?)) AND work_kind <> ''
+    `).all(JSON.stringify(names))
+    return mappedKind(names, new Map(rows.map(row => [String(row.name), String(row.work_kind)])))
+  }
+
   create(input: WorkRecordInput): WorkRecordItem {
     return this.dbManager.transaction((db) => {
       const content = this.checkContent(input.content)
+      const names = recordLabels(content, input.labels)
+      const auto = input.autoKind ?? (input.kind === undefined)
       const now = new Date()
       const { lastInsertRowid } = db
         .prepare(
-          `INSERT INTO work_records(project_id, work_date, work_time, kind, progress, content, created_at, updated_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO work_records(project_id, work_date, work_time, kind, auto_kind, progress, content, created_at, updated_at)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           this.resolveProjectId(input),
           this.checkDate(input.date),
           this.checkTime(input.time ?? formatTimeHm(now)),
-          input.kind?.trim() ?? '',
+          auto ? this.inferKind(names) : (input.kind?.trim() ?? ''),
+          auto ? 1 : 0,
           checkProgress(input.progress ?? null),
           content,
           now.toISOString(),
           now.toISOString()
         )
       const id = Number(lastInsertRowid)
-      this.syncLabels(id, [...extractLabels(content), ...(input.labels ?? [])])
+      this.syncLabels(id, names)
       if (input.fileIds) this.insertFiles(id, input.fileIds)
       return this.require(id)
     })
@@ -142,23 +235,30 @@ export class RecordsRepo {
     return this.dbManager.transaction((db) => {
       const current = this.require(id)
       const content = this.checkContent(input.content)
+      const original = extractLabels(current.content)
+      const extra = current.labels.filter(label => !original.includes(label))
+      const names = recordLabels(content, input.labels ?? extra)
+      const auto = input.autoKind ?? (input.kind === undefined && current.autoKind)
+      const changed = JSON.stringify(names) !== JSON.stringify([...original, ...extra])
+      // 移动项目、编辑日期等不应按后来调整的映射重算历史分类。
+      const kind = auto
+        ? (changed || !current.autoKind ? this.inferKind(names) : current.kind)
+        : (input.kind?.trim() ?? current.kind)
       db.prepare(
-        `UPDATE work_records SET project_id = ?, work_date = ?, work_time = ?, kind = ?, progress = ?,
+        `UPDATE work_records SET project_id = ?, work_date = ?, work_time = ?, kind = ?, auto_kind = ?, progress = ?,
            content = ?, updated_at = ? WHERE id = ?`
       ).run(
         this.resolveProjectId(input),
         this.checkDate(input.date),
         this.checkTime(input.time ?? current.time),
-        input.kind?.trim() ?? current.kind,
+        kind,
+        auto ? 1 : 0,
         checkProgress(input.progress === undefined ? current.progress : input.progress),
         content,
         new Date().toISOString(),
         id
       )
-      // 省略 labels 时保留此前并非来自正文的额外标签
-      const fromOldContent = new Set(extractLabels(current.content))
-      const extra = input.labels ?? current.labels.filter((label) => !fromOldContent.has(label))
-      this.syncLabels(id, [...extractLabels(content), ...extra])
+      this.syncLabels(id, names)
       if (input.fileIds) {
         db.prepare('DELETE FROM record_files WHERE record_id = ?').run(id)
         this.insertFiles(id, input.fileIds)
@@ -167,16 +267,58 @@ export class RecordsRepo {
     })
   }
 
-  remove(id: number): void {
-    const { changes } = this.dbManager.db.prepare('DELETE FROM work_records WHERE id = ?').run(id)
+  remove(id: number): TrashKey {
+    const deletedAt = Date.now()
+    const { changes } = this.dbManager.db.prepare(
+      'UPDATE work_records SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'
+    ).run(deletedAt, id)
     if (!changes) throw new Error('工作记录不存在')
+    return { id, deletedAt }
+  }
+
+  purgeExpired(): void {
+    this.dbManager.db.prepare('DELETE FROM work_records WHERE deleted_at <= ?')
+      .run(Date.now() - RETENTION_MS)
+  }
+
+  trash(): TrashedRecord[] {
+    this.purgeExpired()
+    return this.dbManager.db.prepare(`
+      SELECT r.id, r.work_date, r.content, p.name, r.deleted_at
+      FROM work_records r LEFT JOIN projects p ON p.id = r.project_id
+      WHERE r.deleted_at IS NOT NULL ORDER BY r.deleted_at DESC, r.id DESC
+    `).all().map(row => ({
+      id: Number(row.id), date: String(row.work_date), content: String(row.content),
+      projectName: row.name === null ? null : String(row.name),
+      deletedAt: Number(row.deleted_at), expiresAt: Number(row.deleted_at) + RETENTION_MS
+    }))
+  }
+
+  restore({ id, deletedAt }: TrashKey): void {
+    const { changes } = this.dbManager.db.prepare(
+      'UPDATE work_records SET deleted_at = NULL WHERE id = ? AND deleted_at = ? AND deleted_at > ?'
+    ).run(id, deletedAt, Date.now() - RETENTION_MS)
+    if (!changes) throw new Error('记录已恢复、已过期或已被清理')
+  }
+
+  // 只删除确认时的快照，避免误删之后新移入的记录。
+  purge(keys: TrashKey[]): void {
+    this.dbManager.transaction(db => {
+      const remove = db.prepare('DELETE FROM work_records WHERE id = ? AND deleted_at = ?')
+      for (const { id, deletedAt } of keys) {
+        if (!remove.run(id, deletedAt).changes) throw new Error('回收站已变化，请刷新后重试')
+      }
+    })
+  }
+
+  inTrash(id: number): boolean {
+    return !!this.dbManager.db.prepare(
+      'SELECT 1 FROM work_records WHERE id = ? AND deleted_at IS NOT NULL'
+    ).get(id)
   }
 
   listLabels(): string[] {
-    return this.dbManager.db
-      .prepare('SELECT name FROM work_labels ORDER BY id')
-      .all()
-      .map((row) => String(row.name))
+    return new LabelsRepo(this.dbManager).list().map(label => label.name)
   }
 
   /** 返回标签 id，不存在则新建 */
@@ -263,18 +405,20 @@ export class RecordsRepo {
     const insert = db.prepare('INSERT OR IGNORE INTO record_files(record_id, file_id) VALUES(?, ?)')
     for (const fileId of fileIds) {
       if (!exists.get(fileId)) throw new Error('关联的文件不存在')
-      insert.run(recordId, fileId)
+      if (insert.run(recordId, fileId).changes) {
+        db.prepare('UPDATE project_files SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), fileId)
+      }
     }
   }
 
-  private labelsOf(recordIds: number[]): Map<number, string[]> {
+  private labelsOf(recordIds: number[]): Map<number, LabelRef[]> {
     const rows = this.dbManager.db
       .prepare(
-        `SELECT rl.record_id, wl.name FROM record_labels rl JOIN work_labels wl ON wl.id = rl.label_id
+        `SELECT rl.record_id, wl.name, wl.color FROM record_labels rl JOIN work_labels wl ON wl.id = rl.label_id
          WHERE rl.record_id IN (SELECT value FROM json_each(?)) ORDER BY wl.id`
       )
       .all(JSON.stringify(recordIds))
-    return groupById(rows.map((row) => [Number(row.record_id), String(row.name)]))
+    return groupById(rows.map((row) => [Number(row.record_id), { name: String(row.name), color: String(row.color) }]))
   }
 
   private filesOf(recordIds: number[]): Map<number, RecordFileRef[]> {
@@ -302,7 +446,7 @@ export class RecordsRepo {
     )
   }
 
-  private hydrate(rows: RecordRow[], labels: Map<number, string[]>): WorkRecordItem[] {
+  private hydrate(rows: RecordRow[], labels: Map<number, LabelRef[]>): WorkRecordItem[] {
     const files = this.filesOf(rows.map((row) => row.id))
     return rows.map((row) => ({
       id: row.id,
@@ -311,9 +455,11 @@ export class RecordsRepo {
       date: row.work_date,
       time: row.work_time,
       kind: row.kind,
+      autoKind: row.auto_kind === 1,
       progress: row.progress,
       content: row.content,
-      labels: labels.get(row.id) ?? [],
+      labels: (labels.get(row.id) ?? []).map(label => label.name),
+      labelColors: Object.fromEntries((labels.get(row.id) ?? []).filter(l => l.color).map(l => [l.name, l.color])),
       files: files.get(row.id) ?? [],
       createdAt: row.created_at,
       updatedAt: row.updated_at

@@ -1,3 +1,6 @@
+import { PagedItems } from '../../components/PagedItems'
+import { Icon } from '../../components/Ui'
+import { useProjectScroll } from './projectBrowsing'
 import { useState } from 'react'
 import TodoDone from '../workbench/TodoDone'
 import type { ProjectOverview, TodoItem } from '@shared/api'
@@ -9,6 +12,7 @@ import RecordFeed from './RecordFeed'
 export default function ProjectOverviewTab({ overview }: { overview: ProjectOverview }) {
   const { navigate, notifyDataChanged, toast, openRecordForm, openTodoForm } = useAppActions()
   const { project, recentRecords, openTodos } = overview
+  useProjectScroll(project.id, 'overview')
   const [completed, setCompleted] = useState<TodoItem | null>(null)
   const today = formatDateKey(new Date())
 
@@ -20,13 +24,6 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
 
   function openTab(tab: ProjectTab): void {
     navigate({ page: 'project-detail', projectId: project.id, tab })
-  }
-
-  function writeDaily(): void {
-    navigate({
-      page: 'workbench',
-      compose: { key: Date.now(), projectName: project.name, files: [] }
-    })
   }
 
   async function complete(todo: TodoItem): Promise<void> {
@@ -56,9 +53,6 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
           >
             补录工作
           </button>
-          <button type="button" className="btn btn-primary" onClick={writeDaily}>
-            ＋ 写日报
-          </button>
         </div>
       </div>
 
@@ -72,7 +66,7 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
             onClick={() => openTab(item.tab)}
           >
             <b className="block">{item.label}</b>
-            <span className="text-[22px]">{item.count}　↗</span>
+            <span className="text-[22px]">{item.count} <Icon name="link" /></span>
           </button>
         ))}
       </div>
@@ -89,7 +83,7 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
             {recentRecords.length > 0 ? (
               <RecordFeed records={recentRecords} />
             ) : (
-              <p className="hint">暂无工作记录</p>
+              <p className="hint">点击「记录工作」添加第一条记录。</p>
             )}
           </div>
         </section>
@@ -102,11 +96,11 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
               className="btn btn-sm"
               onClick={() => openTodoForm({ defaults: { projectId: project.id } })}
             >
-              ＋ 待办
+              <Icon name="plus" />新建待办
             </button>
           </div>
           {completed && <TodoDone todo={completed} dismiss={() => setCompleted(null)} />}
-          {openTodos.map((todo) => (
+          <PagedItems items={openTodos} render={todo => (
             <div key={todo.id} className="border-b border-line py-2.5" data-todo={todo.id}>
               <small className="hint">
                 {QUADRANT_LABELS[todo.quadrant]}
@@ -126,8 +120,8 @@ export default function ProjectOverviewTab({ overview }: { overview: ProjectOver
                 </button>
               </div>
             </div>
-          ))}
-          {openTodos.length === 0 && <p className="hint mt-3">暂无待办</p>}
+          )} />
+          {openTodos.length === 0 && <p className="hint mt-3">点击「新建待办」安排下一步工作。</p>}
         </section>
       </div>
     </>

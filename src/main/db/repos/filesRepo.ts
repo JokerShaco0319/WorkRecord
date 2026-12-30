@@ -20,7 +20,7 @@ SELECT f.id, f.project_id, f.folder_id, f.name, f.rel_path, f.size, f.mtime_ms, 
   f.created_at, f.updated_at,
   (SELECT json_group_array(t.name) FROM project_file_tags ft JOIN file_tags t ON t.id = ft.tag_id
     WHERE ft.file_id = f.id) AS tags,
-  (SELECT COUNT(*) FROM record_files rf WHERE rf.file_id = f.id) AS record_count
+  (SELECT COUNT(*) FROM record_files rf JOIN active_work_records wr ON wr.id = rf.record_id WHERE rf.file_id = f.id) AS record_count
 FROM project_files f`
 
 function toFile(row: Record<string, unknown>): ProjectFileItem {
@@ -185,15 +185,13 @@ export class FilesRepo {
     })
   }
 
+  markOpened(fileId: number): void {
+    this.dbManager.db.prepare('UPDATE project_files SET updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), fileId)
+  }
+
   listFileRecords(fileId: number): WorkRecordItem[] {
-    const records = new RecordsRepo(this.dbManager)
-    return this.dbManager.db
-      .prepare(
-        `SELECT r.id FROM record_files rf JOIN work_records r ON r.id = rf.record_id
-         WHERE rf.file_id = ? ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC`
-      )
-      .all(fileId)
-      .map((row) => records.getById(Number(row.id))!)
+    return new RecordsRepo(this.dbManager).linkedToFile(fileId)
   }
 
   /** 整体替换文件关联的工作记录 */
@@ -201,7 +199,9 @@ export class FilesRepo {
     this.dbManager.transaction(() => {
       this.requireFile(fileId)
       const records = new RecordsRepo(this.dbManager)
-      const current = new Set(this.listFileRecords(fileId).map((record) => record.id))
+      const current = new Set(this.dbManager.db.prepare(`
+        SELECT rf.record_id FROM record_files rf JOIN active_work_records r ON r.id = rf.record_id
+        WHERE rf.file_id = ?`).all(fileId).map(row => Number(row.record_id)))
       const next = new Set(recordIds)
       for (const id of next) if (!current.has(id)) records.attachFiles(id, [fileId])
       for (const id of current) if (!next.has(id)) records.detachFile(id, fileId)

@@ -1,6 +1,8 @@
+import { Icon } from '../../components/Ui'
 /** 工作报告：左侧月历选周 / 月，右侧自动汇总、编辑、复制与导出 */
+import { ReportFilters } from './ReportFilters'
 import { useEffect, useRef, useState } from 'react'
-import type { ReportKind, WorkReportDoc } from '@shared/api'
+import type { ReportKind, ReportOptions, WorkReportDoc } from '@shared/api'
 import {
   addMonthsToMonthKey,
   buildMonthGrid,
@@ -15,7 +17,7 @@ import { useSubmit } from '../../components/Modal'
 import { errorMessage, useAppActions } from '../../navigation'
 
 const AUTOSAVE_DELAY_MS = 600
-const KIND_LABELS: Record<ReportKind, string> = { weekly: '周报', monthly: '月报' }
+const KIND_LABELS: Record<ReportKind, string> = { daily: '日报', weekly: '周报', monthly: '月报' }
 const EMPTY_SUMMARY = '本期暂无工作记录'
 
 interface PeriodKey {
@@ -35,6 +37,7 @@ interface Loaded {
 }
 
 function periodStartOf(kind: ReportKind, anchorDate: string): string {
+  if (kind === 'daily') return anchorDate
   return kind === 'weekly' ? weekStartKey(anchorDate) : monthStartKey(anchorDate.slice(0, 7))
 }
 
@@ -48,8 +51,9 @@ function reportBody(autoText: string, extraText: string): string {
 }
 
 export default function ReportsPage({
-  target
+  target, embedded = false
 }: {
+  embedded?: boolean
   /** 每次跳转是一个新对象；全局搜索带入要查看的报告 */
   target: { kind?: ReportKind; anchorDate?: string }
 }) {
@@ -60,14 +64,16 @@ export default function ReportsPage({
   const [activeDates, setActiveDates] = useState<Set<string>>(new Set())
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [custom, setCustom] = useState<ReportOptions>()
   const [editing, setEditing] = useState(false)
   const { busy, run } = useSubmit()
 
   const periodStart = periodStartOf(kind, anchor)
   const periodEnd =
-    kind === 'weekly' ? weekEndKey(periodStart) : monthEndKey(periodStart.slice(0, 7))
+    kind === 'daily' ? periodStart : kind === 'weekly' ? weekEndKey(periodStart) : monthEndKey(periodStart.slice(0, 7))
   const view = loaded && samePeriod(loaded.doc, { kind, periodStart }) ? loaded : null
-  const title = `${KIND_LABELS[kind]} ${periodStart} 至 ${periodEnd}`
+  const options = custom ?? view?.doc.options
+  const title = kind === 'daily' ? '日报 ' + periodStart : `${KIND_LABELS[kind]} ${periodStart} 至 ${periodEnd}`
   const today = formatDateKey(new Date())
 
   /** 当前选中的周期；异步结果返回时据此丢弃过期内容 */
@@ -166,6 +172,7 @@ export default function ReportsPage({
   function choose(nextKind: ReportKind, date: string): void {
     flushNow()
     setEditing(false)
+    setCustom(undefined)
     setKind(nextKind)
     setAnchor(date)
   }
@@ -176,7 +183,7 @@ export default function ReportsPage({
     const date = target.anchorDate ?? formatDateKey(new Date())
     choose(target.kind ?? 'weekly', date)
     setCalendarMonth(date.slice(0, 7))
-  }, [target])
+  }, [target.kind, target.anchorDate])
 
   /** 0 表示回到本月；切换月份时同时选中该月的同类报告 */
   function shiftCalendar(delta: number): void {
@@ -188,8 +195,9 @@ export default function ReportsPage({
   }
 
   async function generate(period: PeriodKey): Promise<void> {
-    const doc = await window.api.reports.generate(period.kind, period.periodStart)
+    const doc = await window.api.reports.generate(period.kind, period.periodStart, custom)
     if (!samePeriod(selection.current, period)) return
+    setCustom(undefined)
     setLoaded({ doc, autoText: doc.autoText, extraText: doc.extraText })
     setEditing(false)
     toast.show(`已生成${KIND_LABELS[period.kind]}`)
@@ -215,7 +223,7 @@ export default function ReportsPage({
   }
 
   const markdown = (content: Loaded): string =>
-    `# ${title}\n\n${reportBody(content.autoText, content.extraText)}\n`
+    `# ${content.doc.options.hideDate ? KIND_LABELS[kind] : title}\n\n${reportBody(content.autoText, content.extraText)}\n`
 
   function copy(): void {
     if (!view) return
@@ -251,9 +259,9 @@ export default function ReportsPage({
 
   return (
     <>
-      <PageHeader title="工作报告" hint={kind === 'weekly' ? '按周汇总' : '按月汇总'} />
-      <div className="report-layout">
-        <section
+      {!embedded && <PageHeader title="工作报告" hint={KIND_LABELS[kind]} />}
+      <div className={embedded ? '' : 'report-layout'}>
+        {!embedded && <section
           className="card w-full"
           aria-label="报告月历"
         >
@@ -265,7 +273,7 @@ export default function ReportsPage({
               data-action="report-prev-month"
               onClick={() => shiftCalendar(-1)}
             >
-              ‹
+              <Icon name="left" />
             </button>
             <b>{calendarMonth}</b>
             <button
@@ -275,14 +283,15 @@ export default function ReportsPage({
               data-action="report-next-month"
               onClick={() => shiftCalendar(1)}
             >
-              ›
+              <Icon name="right" />
             </button>
             <button type="button" className="btn btn-sm" onClick={() => shiftCalendar(0)}>
               本月
             </button>
             <button
               type="button"
-              className="btn btn-sm btn-primary ml-auto"
+              className="btn btn-sm ml-auto"
+              aria-pressed={kind === 'monthly'}
               data-action="report-monthly"
               onClick={() => choose('monthly', monthStartKey(calendarMonth))}
             >
@@ -306,6 +315,7 @@ export default function ReportsPage({
                       key={cell.date}
                       type="button"
                       title={cell.date}
+                      aria-label={cell.date + ' 日报'}
                       data-date={cell.date}
                       aria-pressed={selected}
                       className={[
@@ -315,7 +325,7 @@ export default function ReportsPage({
                         !selected && !cell.inMonth ? 'text-muted opacity-60' : '',
                         marked ? 'shadow-[inset_0_-3px_0_var(--primary)]' : ''
                       ].join(' ')}
-                      onClick={() => choose('weekly', cell.date)}
+                      onClick={() => choose('daily', cell.date)}
                     >
                       {Number(cell.date.slice(8))}
                     </button>
@@ -325,21 +335,62 @@ export default function ReportsPage({
                   type="button"
                   className="btn-link text-[13px] whitespace-nowrap"
                   data-action="report-week"
+                  aria-label={week[0].weekStart + ' 起的周报'}
                   onClick={() => choose('weekly', week[0].weekStart)}
                 >
-                  周报 ↗
+                  周报 <Icon name="link" />
                 </button>
               </div>
             ))}
           </div>
-          <p className="hint mt-3">蓝色下划线表示当天有工作记录</p>
-        </section>
+          <p className="hint mt-3">点击日期查看日报，蓝色下划线表示当天有记录</p>
+        </section>}
 
         <section className="card" aria-label="报告内容">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <h2>{title}</h2>
             {view && <small className="hint">{view.doc.recordCount} 条记录</small>}
           </div>
+          {options && (
+            <div className="mt-3">
+              <label className="flex flex-wrap items-center gap-2 text-sm">汇总方式
+                <select className="input !w-auto" aria-label="汇总方式" value={options.group}
+                  disabled={busy} onChange={e => setCustom({ ...options, group: e.target.value as ReportOptions['group'],
+                    hideDate: e.target.value === 'date' ? false : options.hideDate,
+                    hideTags: e.target.value === 'tag' ? false : options.hideTags })}>
+                  <option value="project">按项目</option>
+                  <option value="date">按日期</option>
+                  <option value="kind">按工作类型</option>
+                  <option value="tag">按标签</option>
+                </select>
+              </label>
+              {options.group === 'tag' && <p className="hint mt-1">多标签记录在各组分别展示，总数只计一次。</p>}
+              {view && <fieldset disabled={busy} className="min-w-0">
+                <ReportFilters key={kind + periodStart} doc={view.doc} options={options} change={setCustom} />
+              </fieldset>}
+              <details key={kind + periodStart} className="mt-2">
+                <summary className="cursor-pointer text-sm text-link">自定义模板</summary>
+                <label className="field mt-2">正文模板
+                  <textarea className="input" aria-label="正文模板" rows={3} value={options.template}
+                    onChange={e => setCustom({ ...options, template: e.target.value })} />
+                  <small className="hint">{'保留 {汇总}，可添加 {标题}、{开始日期}、{结束日期}、{条数}'}</small>
+                </label>
+                <label className="field mt-2">每条记录的格式
+                  <textarea className="input" aria-label="条目模板" rows={2} value={options.line}
+                    placeholder={'留空使用默认格式，例如 - {日期} {项目} {内容}'}
+                    onChange={e => setCustom({ ...options, line: e.target.value })} />
+                  <small className="hint">{'自定义时须包含 {内容}，可用 {日期}、{时间}、{项目}、{类型}、{标签}、{进度}'}</small>
+                </label>
+                <button className="btn btn-sm mt-2" onClick={() => setCustom({ ...options, template: '{汇总}', line: '' })}>
+                  恢复默认模板
+                </button>
+              </details>
+              {custom && <div className="mt-2 flex flex-wrap items-center gap-2">
+                <p className="hint">生成后应用。排除项和计划仅用于本期，模板与显示设置沿用到新{KIND_LABELS[kind]}。保留手写补充。</p>
+                <button className="btn btn-sm" disabled={busy} onClick={() => setCustom(undefined)}>撤销设置更改</button>
+              </div>}
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
@@ -366,7 +417,7 @@ export default function ReportsPage({
               type="button"
               className="btn"
               data-action="report-copy"
-              disabled={!view}
+              disabled={!view || !!custom}
               onClick={copy}
             >
               复制
@@ -375,7 +426,7 @@ export default function ReportsPage({
               type="button"
               className="btn"
               data-action="report-export"
-              disabled={!view}
+              disabled={!view || !!custom}
               onClick={exportMarkdown}
             >
               导出 Markdown

@@ -1,5 +1,6 @@
+import { Icon, EmptyState } from '../../components/Ui'
 /** 资产列表视图，以及列表、关系图共用的子类型标签与字段展示 */
-import type { CSSProperties } from 'react'
+import { useState, useEffect, type CSSProperties } from 'react'
 import type { AssetItem } from '@shared/api'
 import { ASSET_ICONS } from '@shared/icons'
 
@@ -61,6 +62,26 @@ export function AssetFieldList({
   onSelect: (index: number) => void
   onCopy: (index: number) => void
 }) {
+  const [preview, setPreview] = useState<{ index: number; ready: boolean } | null>(null)
+  useEffect(() => {
+    if (!preview) return
+    const hide = () => setPreview(null)
+    if (chosen !== preview.index || !asset.visible) {
+      hide()
+      return
+    }
+    // 双击复制时不闪现明文。
+    const timer = preview.ready
+      ? window.setTimeout(hide, 15000)
+      : window.setTimeout(() => setPreview({ ...preview, ready: true }), 300)
+    window.addEventListener('blur', hide)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('blur', hide)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [preview, chosen, asset.visible])
   const fields = assetFields(asset)
   if (fields.length === 0) return <small className="hint">暂无属性</small>
   return (
@@ -71,13 +92,24 @@ export function AssetFieldList({
           className={`grid cursor-copy grid-cols-[minmax(90px,1fr)_2fr] items-center gap-1.5 rounded py-1 select-none [overflow-wrap:anywhere] hover:bg-accent-soft ${
             index === chosen ? 'bg-accent-soft ring-1 ring-primary/40 ring-inset' : ''
           }`}
-          title="双击复制"
+          title={asset.visible ? '单击查看 15 秒，双击复制' : '已隐藏，双击复制'}
           data-field={index}
-          onClick={() => onSelect(index)}
-          onDoubleClick={() => onCopy(index)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.click()
+            }
+          }}
+          onClick={() => {
+            onSelect(index)
+            if (asset.visible) setPreview({ index, ready: false })
+          }}
+          onDoubleClick={() => { setPreview(null); onCopy(index) }}
         >
           <small className="hint">{name}</small>
-          <span>{asset.visible ? value : '••••••••'}</span>
+          <span>{asset.visible && preview?.ready && preview.index === index && chosen === index ? value : '••••••••'}</span>
         </div>
       ))}
     </div>
@@ -92,6 +124,9 @@ export default function AssetListView({
   onPageChange,
   onSelect,
   onCopy,
+  filtered,
+  onReset,
+  onPin,
   onLocate,
   onEdit,
   onDelete
@@ -106,6 +141,9 @@ export default function AssetListView({
   /** fieldIndex 为 -1 表示只选中条目 */
   onSelect: (assetId: number, fieldIndex: number) => void
   onCopy: (assetId: number, fieldIndex: number) => void
+  filtered: boolean
+  onReset: () => void
+  onPin: (asset: AssetItem) => void
   onLocate: (asset: AssetItem) => void
   onEdit: (asset: AssetItem) => void
   onDelete: (asset: AssetItem) => void
@@ -116,7 +154,10 @@ export default function AssetListView({
 
   return (
     <section className="card mt-2">
-      {rows.length === 0 && <p>没有匹配的资产</p>}
+      {rows.length === 0 && <EmptyState icon="lock" title={filtered ? '没有匹配的资产' : '还没有资产'}>
+        {filtered ? <button className="btn-link" onClick={onReset}>清空筛选</button>
+          : '点击「新增账号」或「新增硬件」，也可以从「更多」导入加密文档。'}
+      </EmptyState>}
       {rows.map((asset) => (
         <div
           key={asset.id}
@@ -129,7 +170,7 @@ export default function AssetListView({
         >
           <div className="min-w-0">
             <SubtypeTag name={asset.subtypeName} iconIndex={asset.iconIndex} color={asset.color} />
-            <h2 className="mt-1 !text-sm">{asset.title}</h2>
+            <h2 className="mt-1 !text-sm">{asset.pinned && <span className="text-link"><Icon name="star" filled /> </span>}{asset.title}</h2>
           </div>
           <div className="min-w-0">
             <AssetFieldList
@@ -140,19 +181,22 @@ export default function AssetListView({
             />
           </div>
           <div className="flex gap-0.5">
+            <button type="button" className="btn-link" aria-pressed={asset.pinned} onClick={() => onPin(asset)}>
+              {asset.pinned ? '取消置顶' : '置顶'}
+            </button>
             <button type="button" className="btn-link" onClick={() => onLocate(asset)}>
               定位
             </button>
             <button type="button" className="btn-link" onClick={() => onEdit(asset)}>
               编辑
             </button>
-            <button type="button" className="btn-link" onClick={() => onDelete(asset)}>
+            <button type="button" className="btn-link text-danger" onClick={() => onDelete(asset)}>
               删除
             </button>
           </div>
         </div>
       ))}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3.5">
+      {rows.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3.5">
         <small className="hint">共 {assets.length} 项</small>
         <div className="flex items-center gap-2.5">
           <button
@@ -175,7 +219,7 @@ export default function AssetListView({
             下一页
           </button>
         </div>
-      </div>
+      </div>}
     </section>
   )
 }

@@ -31,6 +31,16 @@ export function createAppContext(options: AppContextOptions) {
   const dbManager = new DbManager()
   dbManager.open(options.dbPath)
 
+  const recordsRepo = new RecordsRepo(dbManager)
+  recordsRepo.purgeExpired()
+  const cleanup = setInterval(() => {
+    try {
+      if (dbManager.isOpen()) recordsRepo.purgeExpired()
+    } catch (error) {
+      console.error('回收站清理失败', error)
+    }
+  }, 3600000)
+  cleanup.unref()
   const settingsRepo = new SettingsRepo(dbManager)
   const projectsRepo = new ProjectsRepo(dbManager)
   const securitySession = new SecuritySession(dbManager, settingsRepo)
@@ -96,7 +106,7 @@ export function createAppContext(options: AppContextOptions) {
     dbManager,
     settingsRepo,
     projectsRepo,
-    recordsRepo: new RecordsRepo(dbManager),
+    recordsRepo,
     todosRepo: new TodosRepo(dbManager),
     reportsRepo: new ReportsRepo(dbManager),
     catalogRepo: new CatalogRepo(dbManager),
@@ -120,6 +130,7 @@ export function createAppContext(options: AppContextOptions) {
       fileSync.stop()
       securitySession.stopIdleMonitor()
       securitySession.lock()
+      clearInterval(cleanup)
       dbManager.close()
     }
   }

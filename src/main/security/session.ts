@@ -156,6 +156,7 @@ export class SecuritySession {
     readClipboard: () => string | Promise<string>,
     schedule: Schedule = defaultSchedule
   ): { expirySeconds: number } {
+    this.requireKey()
     const expirySeconds = this.settingsRepo.getAll().clipboardExpirySeconds
     writeClipboard(text)
     const version = ++this.clipboardVersion

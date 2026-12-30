@@ -1,5 +1,7 @@
+import { Icon } from '../../components/Ui'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
 import type { ProjectSummary, WorkRecordItem } from '@shared/api'
+import { mappedKind, recordLabels } from '@shared/labelKind'
 import { formatDateKey, weekStartKey, weekEndKey } from '@shared/date'
 import { useSubmit } from '../../components/Modal'
 import { useAppActions, type ComposePrefill, type ToastApi } from '../../navigation'
@@ -22,7 +24,7 @@ function Chip({ label, title, onRemove }: { label: string; title: string; onRemo
     <span className="tag inline-flex max-w-full items-center gap-1" title={title}>
       <span className="truncate">{label}</span>
       <button type="button" aria-label={`移除 ${label}`} onClick={onRemove}>
-        ×
+        <Icon name="close" />
       </button>
     </span>
   )
@@ -116,6 +118,7 @@ export function RecordComposer({
   }, [dirty])
 
   const [projects, setProjects] = useState<ProjectSummary[]>([])
+  const [mappings, setMappings] = useState(new Map<string, string>())
   const [labels, setLabels] = useState<string[]>([])
   const [dropping, setDropping] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -140,11 +143,12 @@ export function RecordComposer({
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([window.api.projects.list(), window.api.records.listLabels()])
+    Promise.all([window.api.projects.list(), window.api.records.labelStats()])
       .then(([projectList, labelList]) => {
         if (cancelled) return
         setProjects(projectList)
-        setLabels(labelList)
+        setLabels(labelList.map(label => label.name))
+        setMappings(new Map(labelList.map(label => [label.name, label.workKind ?? ''])))
       })
       .catch(toast.error)
     return () => {
@@ -242,7 +246,9 @@ export function RecordComposer({
 
   const activeProjects = projects.filter((project) => project.status !== 2)
   const pinned = activeProjects.find((project) => project.id === pin)
-  const mentioned = parseProjectMentions(content).names[0]?.toLowerCase()
+  const parsed = parseProjectMentions(content)
+  const mentioned = parsed.names[0]?.toLowerCase()
+  const inferred = mappedKind(recordLabels(parsed.content), mappings)
 
   const selected = activeProjects.find((item) => item.name.toLowerCase() === mentioned)
   return (
@@ -261,7 +267,7 @@ export function RecordComposer({
           {!!pin && (
             <button type="button" className="tag max-w-[240px] truncate" onClick={() => changePin(0)}
               title="取消固定项目" disabled={busy}>
-              {mentioned && selected?.id !== pin ? '本次不使用' : '已固定'} · {pinned?.name ?? '项目不可用'} ×
+              {mentioned && selected?.id !== pin ? '本次不使用' : '已固定'} · {pinned?.name ?? '项目不可用'} <Icon name="close" />
             </button>
           )}
           {selected && selected.id !== pin && (
@@ -273,7 +279,7 @@ export function RecordComposer({
             onClick={clear}>清空草稿</button>}
           {savedOutside && onView && (
             <button type="button" className="btn-link text-sm" onClick={() => onView(savedOutside)}>
-              已记入 {savedOutside.date}，查看记录 →
+              已记入 {savedOutside.date}，查看记录 <Icon name="right" />
             </button>
           )}
           {daily && (
@@ -339,6 +345,7 @@ export function RecordComposer({
         )}
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+          {inferred && <small className="text-link" aria-live="polite">自动分类 · {inferred}</small>}
           <small className="hint">Enter 保存 · Shift + Enter 换行</small>
           <small className="hint">输入 / 选择附件 · 支持拖入文件</small>
         </div>

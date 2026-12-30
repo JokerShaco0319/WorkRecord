@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AppSettings, BootstrapState, LegacyDetection } from '@shared/api'
+import { formatDateKey, formatTimeHm } from '@shared/date'
 import AppShell, { type ToastMessage } from './components/AppShell'
 import FileInfoModal from './components/FileInfoModal'
-import GlobalSearchModal from './components/GlobalSearchModal'
+import GlobalSearchModal, { createSearchMemory, useSearchTarget } from './components/GlobalSearchModal'
 import MigrationWizardModal from './components/MigrationWizardModal'
-import { ConfirmModal, useSubmit } from './components/Modal'
+import Modal, { ConfirmModal, useSubmit } from './components/Modal'
 import ProjectFormModal from './components/ProjectFormModal'
 import QuickCaptureModal from './components/QuickCaptureModal'
+import LabelManagerModal from './components/LabelManagerModal'
+import RecordTrashModal from './components/RecordTrashModal'
 import RecordFormModal from './components/RecordFormModal'
 import TodoFormModal from './components/TodoFormModal'
 import UpdateProvider from './components/UpdateProvider'
@@ -23,6 +26,7 @@ import {
   type TodoFormOptions,
   type ToastApi
 } from './navigation'
+import { clearRecentAssets, clearProjectPositions, leavingProject } from './pages/projects/projectBrowsing'
 import ProjectDetailPage from './pages/projects/ProjectDetailPage'
 import ProjectsPage from './pages/projects/ProjectsPage'
 import ReportsPage from './pages/reports/ReportsPage'
@@ -59,25 +63,33 @@ function Root() {
     setRoute((current) => (current.page === 'workbench' ? { page: 'workbench' } : current))
   }, [])
   const [dataVersion, setDataVersion] = useState(0)
+  const searchMemory = useRef(createSearchMemory())
   const [lockVersion, setLockVersion] = useState(0)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const nextId = useRef(0)
   const toastTimer = useRef<number | undefined>(undefined)
 
   const toastApi = useMemo<ToastApi>(() => {
-    function push(text: string, tone: ToastMessage['tone']): void {
+    function push(text: string, tone: ToastMessage['tone'], undo?: () => Promise<void>): void {
       window.clearTimeout(toastTimer.current)
-      setToast({ id: ++nextId.current, text, tone })
+      setToast({ id: ++nextId.current, text, tone, undo })
       toastTimer.current = window.setTimeout(
-        () => setToast(null),
-        tone === 'error' ? TOAST_MS * 2 : TOAST_MS
+        function expire() {
+          // 保留正在阅读或使用键盘操作的提示，直到焦点和指针离开。
+          if (document.querySelector('.toast:is(:hover, :focus-within)')) {
+            toastTimer.current = window.setTimeout(expire, 1000)
+          } else setToast(null)
+        },
+        undo ? 8000 : tone === 'error' ? TOAST_MS * 2 : TOAST_MS
       )
     }
     return {
-      show: (message) => push(message, 'info'),
+      show: (message, undo) => push(message, 'info', undo),
       error: (error) => push(errorMessage(error), 'error')
     }
   }, [])
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), [])
 
   const bootstrap = useCallback(async (): Promise<void> => {
     setBootError('')
@@ -112,7 +124,11 @@ function Root() {
   )
 
   useEffect(
-    () => window.api.security.onLocked(() => setLockVersion((version) => version + 1)),
+    () => window.api.security.onLocked(() => {
+      clearRecentAssets()
+      if (searchMemory.current.sensitive) Object.assign(searchMemory.current, createSearchMemory())
+      setLockVersion(version => version + 1)
+    }),
     []
   )
 
@@ -141,11 +157,20 @@ function Root() {
     setModals((current) => current.filter((entry) => entry.key !== key))
   }, [])
 
+  const navigationId = useRef(0)
   const commands = useMemo(
     () => ({
       navigate(next: RouteState): void {
-        setModals([])
-        setRoute(next)
+        const request = ++navigationId.current
+        const enter = () => {
+          if (request !== navigationId.current) return
+          setModals([])
+          setRoute(next)
+        }
+        if (leavingProject(route, next)) {
+          // 主进程完成锁定后才允许进入下一页，避免跨项目复用旧会话。
+          void window.api.security.lock().then(enter).catch(toastApi.error)
+        } else enter()
       },
       async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
         const next = await window.api.settings.update(patch)
@@ -156,11 +181,36 @@ function Root() {
       notifyDataChanged(): void {
         setDataVersion((version) => version + 1)
       },
+      openDailyReport(date: string): void {
+        openModal(close => (
+          <Modal title="工作日报" width={780} onClose={close} dataAction="daily-report">
+            <ReportsPage embedded target={{ kind: 'daily', anchorDate: date }} />
+          </Modal>
+        ))
+      },
+      openLabelManager(): void {
+        openModal((close) => <LabelManagerModal onClose={close} />)
+      },
+      openRecordTrash(): void {
+        openModal((close) => <RecordTrashModal onClose={close} />)
+      },
       openGlobalSearch(): void {
-        openModal((close) => <GlobalSearchModal onClose={close} />)
+        if (document.querySelector('[data-action="search-modal"]')) return
+        openModal(close => <GlobalSearchModal memory={searchMemory.current} onClose={close} />)
       },
       openQuickCapture(): void {
         openModal((close) => <QuickCaptureModal onClose={close} />)
+      },
+      openProjectRecord(projectId: number, fileIds: number[] = []): void {
+        const now = new Date()
+        const defaults = { projectId, fileIds, date: formatDateKey(now), time: formatTimeHm(now) }
+        const trigger = document.activeElement
+        openModal(close => (
+          <RecordFormModal title={fileIds.length ? "写日报" : "记录工作"} lockProject defaults={defaults} onClose={() => {
+            close()
+            if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+          }} />
+        ))
       },
       openRecordForm(options?: RecordFormOptions): void {
         openModal((close) => <RecordFormModal {...options} onClose={close} />)
@@ -181,20 +231,21 @@ function Root() {
         openModal((close) => <ConfirmModal {...options} onClose={close} />)
       }
     }),
-    [openModal]
+    [openModal, route, toastApi]
   )
 
   const actions = useMemo<AppActions | null>(
     () =>
       settings && {
         ...commands,
+        activeProjectId: route.page === 'project-detail' ? route.projectId : undefined,
         toast: toastApi,
         settings,
         refreshSettings,
         dataVersion,
         lockVersion
       },
-    [commands, toastApi, settings, refreshSettings, dataVersion, lockVersion]
+    [commands, toastApi, settings, refreshSettings, dataVersion, lockVersion, route]
   )
 
   const ready = Boolean(settings?.fileRoot) && !legacy && !manualImport
@@ -221,7 +272,8 @@ function Root() {
     setManualImport(false)
     if (outcome === 'cancelled') return
     setLegacy(null)
-    setRoute({ page: 'workbench' })
+    clearProjectPositions()
+    commands.navigate({ page: 'workbench' })
     await bootstrap()
     setDataVersion((version) => version + 1)
   }
@@ -256,7 +308,7 @@ function Root() {
   return (
     <AppActionsContext.Provider value={actions}>
       {actions.settings.fileRoot ? (
-        <AppShell route={route} toast={toast}>
+        <AppShell route={route} toast={toast} dismissToast={() => { window.clearTimeout(toastTimer.current); setToast(null) }}>
           <Page route={route} onComposeConsumed={consumeCompose} />
         </AppShell>
       ) : (
@@ -353,15 +405,16 @@ function Page({
   route: RouteState
   onComposeConsumed: () => void
 }) {
+  useSearchTarget(route.searchTarget)
   switch (route.page) {
     case 'workbench':
-      return <WorkbenchPage compose={route.compose} onComposeConsumed={onComposeConsumed} />
+      return <WorkbenchPage todoTarget={route.searchTarget?.kind === 'todo' ? route.searchTarget : undefined} compose={route.compose} onComposeConsumed={onComposeConsumed} />
     case 'projects':
       return <ProjectsPage />
     case 'project-detail':
       return (
         <ProjectDetailPage
-          key={route.projectId}
+          key={route.searchTarget ? `${route.projectId}-${route.searchTarget.kind}-${route.searchTarget.id}` : route.projectId}
           projectId={route.projectId}
           tab={route.tab}
           focusRequest={route}

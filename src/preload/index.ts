@@ -37,18 +37,28 @@ const api: WorkRecordApi = {
     getOverview: (projectId) => invoke('projects:getOverview', projectId),
     create: (input) => invoke('projects:create', input),
     update: (projectId, input) => invoke('projects:update', projectId, input),
+    setPinned: (projectId, pinned) => invoke('projects:setPinned', projectId, pinned),
     setStatus: (projectId, status) => invoke('projects:setStatus', projectId, status)
   },
   records: {
     get: (id) => invoke('records:get', id),
+    history: (filter) => invoke('records:history', filter),
     list: (filter) => invoke('records:list', filter),
     create: (input) => invoke('records:create', input),
     update: (recordId, input) => invoke('records:update', recordId, input),
     remove: (recordId) => invoke('records:remove', recordId),
+    trash: () => invoke('records:trash'),
+    restore: (key) => invoke('records:restore', key),
+    purge: (keys) => invoke('records:purge', keys),
+    labelStats: () => invoke('records:labelStats'),
+    saveLabel: (id, settings) => invoke('records:saveLabel', id, settings),
+    mergeLabel: (id, target) => invoke('records:mergeLabel', id, target),
+    cleanLabels: (ids) => invoke('records:cleanLabels', ids),
     listLabels: () => invoke('records:listLabels'),
     addAttachments: (recordId, paths) => invoke('records:addAttachments', recordId, paths)
   },
   todos: {
+    get: (id) => invoke('todos:get', id),
     bySource: (id) => invoke('todos:bySource', id),
     setArchived: (ids, archived) => invoke('todos:setArchived', ids, archived),
     listActive: () => invoke('todos:listActive'),
@@ -78,8 +88,10 @@ const api: WorkRecordApi = {
     deleteFiles: (fileIds) => invoke('files:deleteFiles', fileIds),
     toggleFavorite: (fileId) => invoke('files:toggleFavorite', fileId),
     setTags: (fileIds, tags, mode) => invoke('files:setTags', fileIds, tags, mode),
+    linkCandidates: (fileId, keyword, page) => invoke('files:linkCandidates', fileId, keyword, page),
     listFileRecords: (fileId) => invoke('files:listFileRecords', fileId),
     setFileRecords: (fileId, recordIds) => invoke('files:setFileRecords', fileId, recordIds),
+    preview: (fileId) => invoke('files:preview', fileId),
     open: (fileId) => invoke('files:open', fileId),
     reveal: (fileId) => invoke('files:reveal', fileId),
     rescan: (projectId) => invoke('files:rescan', projectId),
@@ -105,12 +117,13 @@ const api: WorkRecordApi = {
     onLocked: (listener) => subscribe('security:locked', () => listener())
   },
   assets: {
+    setPinned: (projectId, assetId, pinned) => invoke('assets:setPinned', projectId, assetId, pinned),
     listByProject: (projectId) => invoke('assets:listByProject', projectId),
     save: (projectId, input) => invoke('assets:save', projectId, input),
-    remove: (assetId) => invoke('assets:remove', assetId),
-    moveNodes: (moves) => invoke('assets:moveNodes', moves),
+    remove: (projectId, assetId) => invoke('assets:remove', projectId, assetId),
+    moveNodes: (projectId, moves) => invoke('assets:moveNodes', projectId, moves),
     saveRelation: (projectId, input) => invoke('assets:saveRelation', projectId, input),
-    removeRelation: (relationId) => invoke('assets:removeRelation', relationId),
+    removeRelation: (projectId, relationId) => invoke('assets:removeRelation', projectId, relationId),
     exportWrenc: (projectId, assetIds) => invoke('assets:exportWrenc', projectId, assetIds),
     inspectWrenc: (filePath, password) => invoke('assets:inspectWrenc', filePath, password),
     importWrenc: (projectId, bundle, actions) =>
@@ -118,7 +131,7 @@ const api: WorkRecordApi = {
   },
   reports: {
     get: (kind, anchorDate) => invoke('reports:get', kind, anchorDate),
-    generate: (kind, anchorDate) => invoke('reports:generate', kind, anchorDate),
+    generate: (kind, anchorDate, options) => invoke('reports:generate', kind, anchorDate, options),
     saveDraft: (kind, periodStart, autoText, extraText) =>
       invoke('reports:saveDraft', kind, periodStart, autoText, extraText),
     exportMarkdown: (title, defaultFileName, content) =>
@@ -126,7 +139,7 @@ const api: WorkRecordApi = {
     activeDates: (month) => invoke('reports:activeDates', month)
   },
   search: {
-    query: (keyword) => invoke('search:query', keyword)
+    query: (keyword, limits) => invoke('search:query', keyword, limits)
   },
   backups: {
     list: () => invoke('backups:list'),

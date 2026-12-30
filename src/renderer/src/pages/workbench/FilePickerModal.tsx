@@ -1,3 +1,4 @@
+import { PagedItems } from '../../components/PagedItems'
 import { useEffect, useState } from 'react'
 import type { ProjectFileItem, ProjectSummary } from '@shared/api'
 import Modal from '../../components/Modal'
@@ -116,7 +117,7 @@ export default function FilePickerModal({
         ) : listed.length === 0 ? (
           <p className="hint">{needle ? '没有匹配的文件' : '该项目暂无文件'}</p>
         ) : (
-          listed.map((file) => {
+          <PagedItems key={projectId + needle} items={listed} render={file => {
             const attached = attachedIds.includes(file.id)
             return (
               <label key={file.id} className="flex items-start gap-2 border-b border-line py-1.5">
@@ -131,7 +132,7 @@ export default function FilePickerModal({
                 {attached && <small className="hint">已添加</small>}
               </label>
             )
-          })
+          }} />
         )}
       </div>
 

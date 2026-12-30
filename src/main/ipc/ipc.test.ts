@@ -306,6 +306,13 @@ describe('待办联动', () => {
 })
 
 describe('快速记录', () => {
+  it('快捷记录与日报使用相同的标签映射', async () => {
+    await api.records.saveLabel(null, { name: '分类验证', workKind: '沟通', color: '', favorite: false })
+    const content = '会议 #分类验证'
+    expect((await api.capture.submit({ content })).kind).toBe('沟通')
+    expect((await api.records.create({ content, projectId: null, date: '2026-12-30' })).kind).toBe('沟通')
+  })
+
   it('快捷记录可同时复用项目文件并添加本地附件', async () => {
     await useFileRoot()
     const project = await api.projects.create({ name: '迭代计划' })
@@ -397,6 +404,28 @@ describe('设置与快捷键', () => {
 })
 
 describe('文件管理', () => {
+  it('文件关联按页筛选，保留跨项目已有记录，排除回收站与其他项目未关联项', async () => {
+    await useFileRoot()
+    const project = await api.projects.create({ name: '文件关联分页' })
+    const folder = (await api.files.listTree(project.id)).folders[0]
+    electron.openPaths = [await sourceFile('关联.txt')]
+    const [file] = await api.files.chooseAndImport(project.id, folder.id)
+    const date = '2026-12-30'
+    for (let i = 0; i < 51; i++) {
+      await api.records.create({ projectId: project.id, date, content: '内容' + i })
+    }
+    const other = await api.records.create({ projectId: null, date, content: '外部关联' })
+    await api.records.create({ projectId: null, date, content: '未关联' })
+    const removed = await api.records.create({ projectId: project.id, date, content: '回收站' })
+    await api.records.remove(removed.id)
+    await api.files.setFileRecords(file.id, [other.id])
+    const last = await api.files.linkCandidates(file.id, '', 2)
+    expect(last.total).toBe(52)
+    expect(last.items).toHaveLength(2)
+    expect((await api.files.linkCandidates(file.id, '外部', 1)).items[0].id).toBe(other.id)
+    expect((await api.files.linkCandidates(file.id, date, 1)).total).toBe(52)
+  })
+
   it('对话框导入、收藏、打开缺失文件', async () => {
     await useFileRoot()
     const project = await api.projects.create({ name: '文件项目' })
@@ -432,11 +461,15 @@ describe('安全、资产与搜索', () => {
     })
     expect((await api.search.query('堡垒机')).map((hit) => hit.kind)).toEqual(['asset'])
 
+    expect(await api.search.query('s3cret')).toEqual([])
+    expect(JSON.stringify(await api.search.query('堡垒机'))).not.toContain('s3cret')
     let locked = 0
     api.security.onLocked(() => locked++)
     await api.security.lock()
     expect(locked).toBe(1)
     expect(await api.search.query('堡垒机')).toEqual([])
+    expect(await api.search.query('root', { asset: 27 })).toEqual([])
+    expect(await api.search.query('10.0.0.1')).toEqual([])
     await expect(api.assets.inspectWrenc()).rejects.toThrow('已锁定')
   })
 
@@ -467,6 +500,8 @@ describe('安全、资产与搜索', () => {
   })
 
   it('复制的密码到期后从异步剪贴板清除', async () => {
+    await expect(api.security.copySecret('locked')).rejects.toThrow()
+    await api.security.setup('test-password')
     await api.settings.update({ clipboardExpirySeconds: 1 })
     vi.useFakeTimers()
     expect(await api.security.copySecret('s3cret')).toEqual({ expirySeconds: 1 })

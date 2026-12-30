@@ -1,3 +1,4 @@
+import { Icon } from './Ui'
 import {
   useEffect,
   useId,
@@ -15,7 +16,7 @@ const openModals: symbol[] = []
 const UPDATE_OVERLAY = '[data-action="update-dialog"], [data-action="notes-dialog"]'
 
 const FOCUSABLE =
-  'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+  'summary, input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
 
 interface ModalProps {
   title: ReactNode
@@ -52,7 +53,7 @@ export default function Modal({
     const panel = panelRef.current
     if (panel && !panel.contains(document.activeElement)) {
       const body = panel.querySelector<HTMLElement>('.modal-body')
-      ;(body?.querySelector<HTMLElement>(FOCUSABLE) ?? panel).focus()
+      ;(Array.from(body?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).find(el => el.getClientRects().length && el.tabIndex >= 0) ?? panel).focus()
     }
 
     // 更新弹窗盖在上层时 Esc 归它处理；须在捕获阶段判断，冒泡阶段它可能已被移除
@@ -80,11 +81,14 @@ export default function Modal({
   /** 焦点限制在弹窗内 */
   function trapFocus(event: ReactKeyboardEvent): void {
     if (event.key !== 'Tab' || event.defaultPrevented || !panelRef.current) return
-    const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE))
-    if (items.length === 0) return
+    const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(el => el.getClientRects().length && el.tabIndex >= 0)
+    if (!items.length) { event.preventDefault(); return }
     const first = items[0]
     const last = items[items.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
+    if (document.activeElement === panelRef.current) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first).focus()
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault()
       last.focus()
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -116,8 +120,8 @@ export default function Modal({
             {title}
           </h2>
           {closable && (
-            <button type="button" className="btn btn-sm" onClick={onClose}>
-              关闭
+            <button type="button" className="btn btn-sm" aria-label="关闭" title="关闭 (Esc)" onClick={onClose}>
+              <Icon name="close" />
             </button>
           )}
         </div>

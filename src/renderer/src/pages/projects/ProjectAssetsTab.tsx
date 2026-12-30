@@ -1,8 +1,11 @@
+import { MoreActions } from '../../components/ActionMenu'
+import { Icon } from '../../components/Ui'
 /** 项目资产管理：统一密码门禁、列表与关系图 */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AssetItem, AssetSubtypeItem, ProjectAssetBundle, SecurityStatus } from '@shared/api'
 import { ConfirmModal, useSubmit } from '../../components/Modal'
 import { errorMessage, useAppActions } from '../../navigation'
+import { visitAsset, positionOf, useProjectScroll } from './projectBrowsing'
 import AssetFormModal, { SubtypeCatalogModal } from './AssetFormModal'
 import AssetGraphCanvas, { type NodeMove } from './AssetGraphCanvas'
 import AssetListView, { ASSET_PAGE_SIZE, assetFields } from './AssetListView'
@@ -90,7 +93,7 @@ function UnlockPanel({
   return (
     <section className={className} data-action="asset-gate">
       <h2>{configured ? '解锁资产管理' : '设置统一密码'}</h2>
-      <p className="my-3.5">本次会话内所有项目共用一次解锁。</p>
+      <p className="my-3.5">所有项目使用统一密码。离开或切换项目时自动锁定资产。</p>
       <form className="grid gap-3" onSubmit={submit}>
         <input
           type="password"
@@ -150,7 +153,7 @@ export default function ProjectAssetsTab({
 
   return (
     <AssetUnlockGate>
-      <AssetWorkspace
+      <AssetWorkspace key={projectId}
         projectId={projectId}
         focusId={focusId}
         onFocused={() => setFocusId(null)}
@@ -168,8 +171,9 @@ type Dialog =
   | { type: 'subtypes' }
   | { type: 'import' }
 
-/** 与原型一致：视图选择在切换项目与标签页后保留 */
-let rememberedMode: ViewMode = 'list'
+function pinnedFirst(items: AssetItem[]): AssetItem[] {
+  return [...items].sort((a, b) => Number(b.pinned) - Number(a.pinned))
+}
 
 function AssetWorkspace({
   projectId,
@@ -185,20 +189,32 @@ function AssetWorkspace({
   const [bundle, setBundle] = useState<ProjectAssetBundle | null>(null)
   const [subtypes, setSubtypes] = useState<AssetSubtypeItem[]>([])
   const [loadError, setLoadError] = useState('')
-  const [mode, setMode] = useState<ViewMode>(rememberedMode)
+  const [mode, setMode] = useState<ViewMode>(() => positionOf(projectId).mode ?? 'list')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('all')
   const [page, setPage] = useState(0)
+  const [recentIds, setRecentIds] = useState(() => positionOf(projectId).recentAssetIds ?? [])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [activeField, setActiveField] = useState(-1)
   const [locateRequest, setLocateRequest] = useState<{ id: number } | null>(null)
   const [scrollId, setScrollId] = useState<number | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [clipNote, setClipNote] = useState('')
-  const clipTimer = useRef<number | undefined>(undefined)
+  const [deadline, setDeadline] = useState(0)
+  const copyRequest = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => () => window.clearTimeout(clipTimer.current), [])
+  useEffect(() => {
+    if (!deadline) return
+    function tick(): void {
+      const seconds = Math.ceil((deadline - Date.now()) / 1000)
+      setClipNote(seconds > 0 ? '已复制 · ' + seconds + ' 秒后尝试清除' : '复制内容已到期')
+      if (seconds <= 0) setDeadline(0)
+    }
+    tick()
+    const timer = window.setInterval(tick, 250)
+    return () => window.clearInterval(timer)
+  }, [deadline])
 
   useEffect(() => {
     let cancelled = false
@@ -217,12 +233,13 @@ function AssetWorkspace({
     }
   }, [projectId, dataVersion])
 
+  useProjectScroll(projectId, 'assets', !!bundle && !loadError)
   const assets = bundle?.assets ?? []
   const relations = bundle?.relations ?? []
   // 选中的子类型可能已被删除
   const activeKind = typeof kind === 'number' && !subtypes.some((s) => s.id === kind) ? 'all' : kind
   const keyword = query.trim().toLowerCase()
-  const matched = assets.filter(
+  const matched = pinnedFirst(assets).filter(
     (asset) =>
       (activeKind === 'all' ||
         (activeKind === 'account' && !asset.isHardware) ||
@@ -235,12 +252,13 @@ function AssetWorkspace({
   const activeId = selectedAsset?.id ?? (mode === 'graph' ? (assets[0]?.id ?? null) : null)
 
   function switchMode(next: ViewMode): void {
-    rememberedMode = next
+    positionOf(projectId).mode = next
     setMode(next)
     setActiveField(-1)
   }
 
   function select(assetId: number, fieldIndex = -1): void {
+    setRecentIds(visitAsset(projectId, assetId))
     setSelectedId(assetId)
     setActiveField(fieldIndex)
   }
@@ -254,7 +272,7 @@ function AssetWorkspace({
 
   /** 清除筛选并让指定资产进入可见区域 */
   function reveal(assetId: number, list: AssetItem[]): void {
-    const index = list.findIndex((asset) => asset.id === assetId)
+    const index = pinnedFirst(list).findIndex((asset) => asset.id === assetId)
     if (index < 0) return
     resetFilters()
     select(assetId)
@@ -284,17 +302,13 @@ function AssetWorkspace({
       return
     }
     try {
+      const request = ++copyRequest.current
+      setRecentIds(visitAsset(projectId, assetId))
+      const started = Date.now()
       const { expirySeconds } = await window.api.security.copySecret(value)
-      const note = expirySeconds > 0 ? `复制成功 · ${expirySeconds} 秒后尝试清除` : '复制成功'
-      window.clearTimeout(clipTimer.current)
-      setClipNote(note)
-      toast.show(note)
-      if (expirySeconds > 0) {
-        clipTimer.current = window.setTimeout(
-          () => setClipNote('复制内容已到期'),
-          expirySeconds * 1000
-        )
-      }
+      if (copyRequest.current !== request) return
+      setDeadline(expirySeconds > 0 ? started + expirySeconds * 1000 : 0)
+      if (!expirySeconds) setClipNote('已复制 · 不自动清除')
     } catch (error) {
       toast.error(error)
     }
@@ -346,10 +360,28 @@ function AssetWorkspace({
           })
         }
     )
-    window.api.assets.moveNodes(moves).catch((error) => {
+    window.api.assets.moveNodes(projectId, moves).catch((error) => {
       toast.error(error)
       notifyDataChanged()
     })
+  }
+
+  async function togglePin(asset: AssetItem): Promise<void> {
+    try {
+      await window.api.assets.setPinned(projectId, asset.id, !asset.pinned)
+      const next = assets.map(item => item.id === asset.id ? { ...item, pinned: !item.pinned } : item)
+      setBundle(current => current && { ...current, assets: next })
+      if (mode === 'list') {
+        const ids = new Set(matched.map(item => item.id))
+        const index = pinnedFirst(next.filter(item => ids.has(item.id))).findIndex(item => item.id === asset.id)
+        setPage(Math.max(0, Math.floor(index / ASSET_PAGE_SIZE)))
+        select(asset.id)
+        setScrollId(asset.id)
+      }
+      notifyDataChanged()
+    } catch (error) {
+      toast.error(error)
+    }
   }
 
   function onSaved(saved: AssetItem): void {
@@ -368,8 +400,14 @@ function AssetWorkspace({
 
   const expiry = settings.clipboardExpirySeconds
   const expiryOptions = EXPIRY_OPTIONS.includes(expiry) ? EXPIRY_OPTIONS : [expiry, ...EXPIRY_OPTIONS]
-  const edit = (asset: AssetItem): void =>
+  const recentAssets = recentIds.flatMap(id => {
+    const asset = assets.find(item => item.id === id && item.projectId === projectId)
+    return asset ? [{ id, label: (asset.isHardware ? '硬件' : '账号') + ' #' + id }] : []
+  })
+  const edit = (asset: AssetItem): void => {
+    setRecentIds(visitAsset(projectId, asset.id))
     setDialog({ type: 'asset', hardware: asset.isHardware, asset })
+  }
   const remove = (asset: AssetItem): void => setDialog({ type: 'delete', asset })
 
   return (
@@ -380,7 +418,7 @@ function AssetWorkspace({
             <button
               key={value}
               type="button"
-              className={`btn ${mode === value ? '!bg-accent-soft !text-link' : ''}`}
+              className="btn"
               data-action={`asset-view-${value}`}
               aria-pressed={mode === value}
               onClick={() => switchMode(value)}
@@ -390,19 +428,13 @@ function AssetWorkspace({
           ))}
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <button type="button" className="btn" onClick={() => setDialog({ type: 'import' })}>
-            导入加密文档
-          </button>
-          <button type="button" className="btn" onClick={() => setDialog({ type: 'subtypes' })}>
-            子类型管理
-          </button>
           <button
             type="button"
             className="btn btn-primary"
             data-action="add-account"
             onClick={() => setDialog({ type: 'asset', hardware: false })}
           >
-            ＋ 新增账号
+            <Icon name="plus" /> 新增账号
           </button>
           <button
             type="button"
@@ -410,14 +442,18 @@ function AssetWorkspace({
             data-action="add-hardware"
             onClick={() => setDialog({ type: 'asset', hardware: true })}
           >
-            ＋ 新增硬件
+            <Icon name="plus" /> 新增硬件
           </button>
+          <MoreActions label="更多资产操作" items={[
+            ['导入加密文档', () => setDialog({ type: 'import' })],
+            ['资产子类型管理', () => setDialog({ type: 'subtypes' })]
+          ]} />
         </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <small className="hint">
-          双击字段或选中后 Ctrl+Shift+C · Ctrl+B 登录名 / 型号 · Ctrl+C 密码 / 位置
+          已允许的字段可单击查看 15 秒 · 双击复制或选中后 Ctrl+Shift+C · Ctrl+B 登录名 / 型号 · Ctrl+C 密码 / 位置
         </small>
         <label className="flex items-center gap-1.5 text-[13px]">
           剪贴板过期
@@ -444,9 +480,9 @@ function AssetWorkspace({
           data-action="lock-assets"
           onClick={() => void window.api.security.lock().catch(toast.error)}
         >
-          锁定
+          <Icon name="lock" />锁定
         </button>
-        <small className="hint" role="status">
+        <small className="hint tabular-nums" data-action="copy-countdown">
           {clipNote}
         </small>
       </div>
@@ -490,12 +526,25 @@ function AssetWorkspace({
           ))}
         </select>
         <button type="button" className="btn-link" onClick={resetFilters}>
-          重置
+          清空筛选
         </button>
       </div>
 
+      <div aria-label="最近访问的资产" className="my-2 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted">最近访问</span>
+        {recentAssets.map(item => <button key={item.id} className="btn btn-sm"
+          onClick={() => reveal(item.id, assets)}>{item.label}</button>)}
+        {!recentAssets.length && <span className="hint">选择资产后在此显示类型与编号，锁定时清空</span>}
+        {!!recentAssets.length && <button className="btn-link" onClick={() => {
+          delete positionOf(projectId).recentAssetIds
+          setRecentIds([])
+        }}>清空</button>}
+      </div>
       {mode === 'list' ? (
         <AssetListView
+          filtered={!!keyword || activeKind !== 'all'}
+          onReset={resetFilters}
+          onPin={togglePin}
           assets={matched}
           page={page}
           activeId={activeId}
@@ -518,6 +567,8 @@ function AssetWorkspace({
       ) : (
         <AssetGraphCanvas
           projectId={projectId}
+          onPin={togglePin}
+          clipNote={clipNote}
           assets={assets}
           relations={relations}
           matchedIds={matched.map((asset) => asset.id)}
@@ -560,7 +611,7 @@ function AssetWorkspace({
           confirmLabel="确认删除"
           danger
           onConfirm={async () => {
-            await window.api.assets.remove(dialog.asset.id)
+            await window.api.assets.remove(projectId, dialog.asset.id)
             setSelectedId(null)
             setActiveField(-1)
             notifyDataChanged()
@@ -577,7 +628,7 @@ function AssetWorkspace({
               resetFilters()
               switchMode('list')
             } else {
-              rememberedMode = 'list'
+              positionOf(target).mode = 'list'
               navigate({ page: 'project-detail', projectId: target, tab: 'assets' })
             }
           }}

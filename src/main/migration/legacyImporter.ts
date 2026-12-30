@@ -822,6 +822,7 @@ export class LegacyImporter {
             date: day.date,
             time,
             content: text,
+            autoKind: false,
             labels: entry.tags,
             fileIds
           })

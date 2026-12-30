@@ -1,3 +1,4 @@
+import { Icon } from '../../components/Ui'
 /** 文件管理页的弹窗：通用表单壳层、目录/命名/移动/标签表单与跨项目标签目录 */
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type { FileTagItem, ProjectFileItem } from '@shared/api'
@@ -231,7 +232,7 @@ export function BatchRenameDialog({
         <ul className="max-h-[30vh] overflow-y-auto text-[13px]" data-action="rename-preview">
           {files.map((file, index) => (
             <li key={file.id} className="border-b border-line py-1">
-              <span className="text-muted">{file.name} → </span>
+              <span className="text-muted">{file.name} <Icon name="right" /> </span>
               {head}
               {String(index + 1).padStart(2, '0')}
               {extensionOf(file.name)}
@@ -392,7 +393,7 @@ export function TagCatalogModal({
           onChange={(event) => setName(event.target.value)}
         />
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          ＋ 新增
+          <Icon name="plus" /> 新增
         </button>
       </form>
       {error && (
@@ -442,7 +443,7 @@ export function TagCatalogModal({
                 >
                   编辑
                 </button>
-                <button type="button" className="btn-link" onClick={() => remove(tag)}>
+                <button type="button" className="btn-link text-danger" onClick={() => remove(tag)}>
                   删除
                 </button>
               </span>

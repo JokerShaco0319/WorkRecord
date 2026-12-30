@@ -13,7 +13,7 @@ import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { BackupEntry, BackupTrigger } from '@shared/api'
 import { withFileLock } from '../../files/fileSync'
-import type { DbManager } from '../connection'
+import { SCHEMA_VERSION, type DbManager } from '../connection'
 
 const MANIFEST_NAME = 'manifest.json'
 const DEFAULT_KEEP_COUNT = 30
@@ -36,7 +36,8 @@ interface Counts {
 function countsOf(db: DatabaseSync): Counts {
   const count = (table: string): number =>
     Number(db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get()?.c)
-  return { projectCount: count('projects'), recordCount: count('work_records') }
+  const active = db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='active_work_records'").get()
+  return { projectCount: count('projects'), recordCount: count(active ? 'active_work_records' : 'work_records') }
 }
 
 /** 只读打开快照并校验完整性；不是可用的 WorkRecord 数据库时返回 null */
@@ -45,6 +46,8 @@ function inspect(path: string): Counts | null {
   try {
     db = new DatabaseSync(path, { readOnly: true })
     if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') return null
+    if (Number(db.prepare('SELECT max(version) AS v FROM schema_migrations').get()?.v) > SCHEMA_VERSION) return null
+    if (db.prepare('PRAGMA foreign_key_check').get()) return null
     return countsOf(db)
   } catch {
     return null
@@ -104,7 +107,7 @@ export class BackupsRepo {
     }
     const source = join(this.backupsDir, fileName)
     if (!existsSync(source)) throw new Error('备份文件不存在')
-    if (!inspect(source)) throw new Error('备份文件已损坏，无法恢复')
+    if (!inspect(source)) throw new Error('备份文件已损坏或版本不兼容，无法恢复')
 
     let restoredRecords = 0
     let closing = false

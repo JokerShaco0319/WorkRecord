@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -62,6 +63,26 @@ describe('BackupsRepo', () => {
     new RecordsRepo(dbm).create({ projectId: null, date: '2026-12-28', content })
   }
   const contents = (): string[] => new RecordsRepo(dbm).list().map((r) => r.content)
+
+  it('较新结构的备份在替换主库前被拒绝，v8 快照可正常恢复并升级', async () => {
+    const repo = new BackupsRepo(dbm, backupsDir())
+    addRecord('旧快照')
+    const entry = repo.create()
+    const modify = (sql: string) => {
+      const snapshot = new DatabaseSync(join(backupsDir(), entry.fileName))
+      try { snapshot.exec(sql) } finally { snapshot.close() }
+    }
+    modify("INSERT INTO schema_migrations VALUES(999, 'future')")
+    addRecord('不能覆盖')
+    await expect(repo.restore(entry.fileName)).rejects.toThrow('版本不兼容')
+    expect(contents()).toContain('不能覆盖')
+    expect(repo.list()).toHaveLength(1)
+    modify('DELETE FROM schema_migrations WHERE version > 8; DROP INDEX idx_archive_order')
+    await repo.restore(entry.fileName)
+    expect(contents()).toEqual(['旧快照'])
+    expect(dbm.db.prepare("SELECT 1 FROM sqlite_master WHERE name='idx_archive_order'").get()).toBeTruthy()
+    expect(existsSync(dbm.dbPath + '.v8.bak')).toBe(true)
+  })
 
   it('热备份写入独立清单，恢复后数据还原且保留 pre-restore 快照', async () => {
     const calls: string[] = []

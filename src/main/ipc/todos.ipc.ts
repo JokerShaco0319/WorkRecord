@@ -6,6 +6,7 @@ import { assertId, assertIds, handle } from './helpers'
 
 export function registerTodosIpc(context: AppContext): void {
   const { todosRepo } = context
+  handle('todos:get', (_event, id: number) => todosRepo.get(assertId(id)))
   handle('todos:bySource', (_event, id: number) => todosRepo.bySource(assertId(id)))
   handle('todos:setArchived', (_event, ids: number[], archived: boolean) => {
     if (typeof archived !== 'boolean') throw new Error('归档状态无效')

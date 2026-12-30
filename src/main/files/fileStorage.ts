@@ -1,3 +1,4 @@
+import { readPreview } from './filePreview'
 import { randomUUID } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { copyFile, cp, lstat, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
@@ -110,6 +111,10 @@ export class FileStorageService {
 
   assertSafeSegment(value: string, label: string): string {
     return assertSafeSegment(value, label)
+  }
+
+  preview(fileId: number) {
+    return readPreview(this.root(), this.resolveAbsolutePath(fileId))
   }
 
   resolveAbsolutePath(fileId: number): string {

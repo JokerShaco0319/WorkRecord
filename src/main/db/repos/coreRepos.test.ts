@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DbManager } from '../connection'
 import { CatalogRepo } from './catalogRepo'
+import { LabelsRepo } from './labelsRepo'
+import { FilesRepo } from './filesRepo'
 import { ProjectsRepo } from './projectsRepo'
 import { RecordsRepo } from './recordsRepo'
 import { ReportsRepo } from './reportsRepo'
@@ -144,10 +146,34 @@ describe('ProjectsRepo', () => {
     log(paused.id, '2026-12-02', '15:00')
     log(pm.id, '2026-11-30', '18:00')
     const order = () => projects.list({ recentFirst: true }).map((p) => p.id)
-    expect(order()).toEqual([pm.id, am.id, empty.id, archived.id, paused.id])
+    expect(order()).toEqual([pm.id, am.id, empty.id, paused.id, archived.id])
     projects.setStatus(paused.id, 0)
     expect(order()).toEqual([paused.id, pm.id, am.id, empty.id, archived.id])
     expect(projects.list()[0].id).toBe(empty.id)
+  })
+
+  it('置顶仅影响管理页组内排序，重开、改名和切换分组后保留', () => {
+    const a = projects.create({ name: '较新' })
+    const b = projects.create({ name: '较旧' })
+    const c = projects.create({ name: '暂停项目', status: 1 })
+    const d = projects.create({ name: '归档项目', status: 2 })
+    for (const [projectId, day] of [[a.id, 22], [b.id, 21], [c.id, 23], [d.id, 24]]) {
+      records.create({ projectId, date: '2026-12-' + day, content: '工作' })
+    }
+    const order = () => projects.list({ recentFirst: true }).map(p => p.id)
+    projects.setPinned(b.id, true)
+    projects.setPinned(d.id, true)
+    projects.update(b.id, { name: '已改名' })
+    manager.reopen()
+    expect(order()).toEqual([b.id, a.id, c.id, d.id])
+    expect(projects.list().map(p => p.id)).toEqual([a.id, b.id, c.id, d.id])
+    projects.setPinned(a.id, true)
+    expect(order()).toEqual([a.id, b.id, c.id, d.id])
+    projects.setStatus(b.id, 1)
+    expect(order()).toEqual([a.id, b.id, c.id, d.id])
+    projects.setPinned(b.id, false)
+    expect(order()).toEqual([a.id, c.id, b.id, d.id])
+    expect(() => projects.setPinned(99999, true)).toThrow('项目不存在')
   })
 
   it('归档、恢复与过滤', () => {
@@ -318,10 +344,184 @@ describe('RecordsRepo', () => {
     expect(ids({ limit: 1 })).toEqual([c.id])
     expect(ids({ keyword: '开发', limit: 1 })).toEqual([a.id])
 
-    records.remove(a.id)
+    const key = records.remove(a.id)
     expect(records.getById(a.id)).toBeNull()
+    expect(count('record_labels')).toBe(1)
+    records.purge([key])
     expect(count('record_labels')).toBe(0)
     expect(() => records.remove(a.id)).toThrow('记录不存在')
+  })
+})
+
+describe('标签映射工作类型', () => {
+  const input = { projectId: null, date: '2026-12-30', content: '记录 #未设置 #复查 #编码' }
+  function map(name: string, workKind: string) {
+    const id = records.ensureLabel(name)
+    new LabelsRepo(manager).save(id, { name, workKind, favorite: false, color: '' })
+    return id
+  }
+
+  it('先按正文顺序匹配，再匹配额外标签，无匹配留空', () => {
+    map('编码', '开发')
+    map('复查', '测试')
+    const item = records.create(input)
+    expect(item).toMatchObject({ autoKind: true, kind: '测试', progress: null })
+    expect(records.list({ kind: '测试' })).toEqual([item])
+    expect(records.update(item.id, { ...input, content: '#编码 #复查' }).kind).toBe('开发')
+    expect(records.update(item.id, { ...input, content: '#未设置' }).kind).toBe('')
+    expect(records.create({ ...input, content: '资料', labels: ['#编码'] }).kind).toBe('开发')
+  })
+
+  it('手动和明确未分类优先，可返回自动，历史进度为零也保留', () => {
+    map('复查', '测试')
+    const item = records.create({ ...input, kind: '运维', progress: 0 })
+    expect(records.update(item.id, { ...input, content: '#复查' }).kind).toBe('运维')
+    expect(records.update(item.id, { ...input, kind: '' })).toMatchObject({ kind: '', autoKind: false })
+    expect(records.update(item.id, { ...input, autoKind: true })).toMatchObject({
+      kind: '测试', autoKind: true, progress: 0
+    })
+  })
+
+  it('设置、修改和取消映射只影响新匹配，清理保护已映射标签', () => {
+    const repo = new LabelsRepo(manager)
+    const id = map('复查', '测试')
+    expect(repo.clean([id])).toBe(0)
+    expect(() => map('复查', '未知')).toThrow('无效的工作类型')
+    const item = records.create(input)
+    map('复查', '设计')
+    manager.reopen()
+    expect(records.update(item.id, { ...input, date: '2026-12-29' }).kind).toBe('测试')
+    expect(records.create(input).kind).toBe('设计')
+    map('复查', '')
+    expect(records.create(input).kind).toBe('')
+    expect(records.getById(item.id)?.kind).toBe('测试')
+  })
+})
+
+describe('工作标签管理', () => {
+  const input = { projectId: null, date: '2026-01-01' }
+  const defaults = { color: '', favorite: false }
+  it('改名精确替换正文标记，额外标签及回收站记录一起更新', () => {
+    const labels = new LabelsRepo(manager)
+    const record = records.create({ ...input, content: '构建 #验收，#验收中 #验收' })
+    const extra = records.create({ ...input, content: '验收', labels: ['验收'] })
+    const key = records.remove(records.create({ ...input, content: '#验收' }).id)
+    const tag = labels.list().find(l => l.name === '验收')!
+    expect(tag).toMatchObject({ count: 2, trashed: 1, recent: 2 })
+    labels.save(tag.id, { name: '交付验讫', color: '#1188cc', favorite: true })
+    records.restore(key)
+    expect(records.getById(key.id)?.content).toBe('#交付验讫')
+    expect(records.getById(record.id)).toMatchObject({
+      content: '构建 #交付验讫，#验收中 #交付验讫', labelColors: { 交付验讫: '#1188cc' }
+    })
+    expect(records.getById(extra.id)).toMatchObject({ content: '验收', labels: ['交付验讫'] })
+    expect(records.list({ label: '交付验讫' })).toHaveLength(3)
+    expect(records.list({ label: '验收' })).toHaveLength(0)
+    expect(records.listLabels()[0]).toBe('交付验讫')
+  })
+
+  it('合并重叠关联保留目标属性，不误改相似标签，非法操作不写入', () => {
+    const labels = new LabelsRepo(manager)
+    const record = records.create({ ...input, content: '#甲 #乙 #甲方，#乙 #甲\n#乙 第二段 #甲' })
+    const a = records.ensureLabel('甲')
+    const b = records.ensureLabel('乙')
+    labels.save(b, { name: '乙', color: '#226688', favorite: true })
+    expect(() => labels.save(a, { ...defaults, name: '乙' })).toThrow('已存在')
+    expect(() => labels.save(a, { ...defaults, name: '有 空格' })).toThrow()
+    expect(() => labels.merge(a, a)).toThrow()
+    expect(() => labels.merge(a, 99999)).toThrow()
+    expect(records.getById(record.id)?.content).toBe(record.content)
+    labels.merge(a, b)
+    manager.reopen()
+    expect(records.getById(record.id)?.content).toBe('#乙 #甲方，#乙\n#乙 第二段 #乙')
+    expect(records.getById(record.id)?.labels).toEqual(['乙', '甲方'])
+    expect(labels.list()[0]).toMatchObject({ id: b, favorite: true, count: 1, color: '#226688' })
+    expect(records.listLabels()).not.toContain('甲')
+    expect(records.update(record.id, { ...input, content: records.getById(record.id)!.content }).labels)
+      .toEqual(['乙', '甲方'])
+  })
+
+  it('批量清理只删除选定且仍闲置的非常用标签', () => {
+    const labels = new LabelsRepo(manager)
+    const ids = ['闲置', '常用项', '新引用', '软删除', '未选'].map(name => records.ensureLabel(name))
+    labels.save(ids[1], { ...defaults, name: '常用项', favorite: true })
+    records.create({ ...input, content: '#新引用' })
+    records.remove(records.create({ ...input, content: '#软删除' }).id)
+    expect(labels.clean(ids.slice(0, 4))).toBe(1)
+    expect(records.listLabels()).not.toContain('闲置')
+    expect(records.listLabels()).toEqual(expect.arrayContaining(['常用项', '新引用', '软删除', '未选']))
+  })
+
+  it('补全按常用、近 30 天频次和最近使用排序，排除回收站使用量', () => {
+    const labels = new LabelsRepo(manager)
+    labels.save(null, { name: '首选', favorite: true, color: '' })
+    const old = records.create({ ...input, content: '#旧项' })
+    manager.db.prepare("UPDATE work_records SET created_at = '2020-01-01' WHERE id = ?").run(old.id)
+    records.create({ ...input, content: '#高频 #高频' })
+    records.create({ ...input, content: '#高频' })
+    records.create({ ...input, content: '#新项' })
+    records.remove(records.create({ ...input, content: '#新项' }).id)
+    expect(records.listLabels().slice(0, 4)).toEqual(['首选', '高频', '新项', '旧项'])
+    expect(labels.list()[1].recent).toBe(2)
+  })
+})
+
+describe('记录回收站', () => {
+  it('软删除隐藏所有视图，恢复原有记录及附件、标签，清理后保留项目文件', () => {
+    const projectId = projects.create({ name: '回收' }).id
+    const files = new FilesRepo(manager)
+    const file = insertFile(projectId, '文档.txt')
+    const record = records.create({
+      projectId, date: '2026-12-15', content: '专项验收', labels: ['工作'], fileIds: [file]
+    })
+    const key = records.remove(record.id)
+    expect(records.trash()).toMatchObject([{ ...key, projectName: '回收', content: record.content }])
+    expect(records.list()).toEqual([])
+    expect(records.history({ projectId }).months).toEqual([])
+    expect(projects.getById(projectId)?.recordCount).toBe(0)
+    expect(search.query('专项验收')).toEqual([])
+    expect(reports.listActiveDates('2026-12')).toEqual([])
+    expect(reports.get('monthly', record.date).recordCount).toBe(0)
+    expect(files.getFileById(file)?.recordCount).toBe(0)
+    expect(files.listFileRecords(file)).toEqual([])
+    files.setFileRecords(file, [])
+    expect(() => records.update(record.id, { projectId, date: record.date, content: '误改' })).toThrow('不存在')
+    manager.reopen()
+    records.restore(key)
+    expect(records.getById(record.id)).toEqual(record)
+    expect(files.listFileRecords(file)).toEqual([record])
+    expect(records.trash()).toEqual([])
+    records.purge([records.remove(record.id)])
+    expect(count('record_files')).toBe(0)
+    expect(count('project_files')).toBe(1)
+    expect(count('record_labels')).toBe(0)
+  })
+
+  it('清空只处理确认范围，遇到已恢复记录时整个事务回滚', () => {
+    const create = () => records.create({ projectId: null, date: '2026-01-01', content: '清理' })
+    const a = records.remove(create().id)
+    const b = records.remove(create().id)
+    records.restore(b)
+    expect(() => records.purge([a, b])).toThrow('回收站已变化')
+    const c = records.remove(create().id)
+    records.purge([a])
+    expect(records.trash()).toMatchObject([c])
+    expect(records.getById(b.id)).not.toBeNull()
+    expect(() => records.restore(a)).toThrow()
+  })
+
+  it('到期记录不能恢复，清理保留未到期和正常记录', () => {
+    const create = () => records.create({ projectId: null, date: '2026-01-01', content: '过期' })
+    const a = records.remove(create().id)
+    const b = records.remove(create().id)
+    const active = create()
+    a.deletedAt -= 30 * 86400000
+    manager.db.prepare('UPDATE work_records SET deleted_at = ? WHERE id = ?').run(a.deletedAt, a.id)
+    expect(() => records.restore(a)).toThrow('过期')
+    records.purgeExpired()
+    expect(count('work_records')).toBe(2)
+    expect(records.trash()).toMatchObject([b])
+    expect(records.list()).toEqual([active])
   })
 })
 
@@ -335,7 +535,11 @@ describe('TodosRepo', () => {
     todos.archive(task.id, '2026-12-28')
     expect(() => todos.create(input)).toThrow('已转为待办')
     expect(todos.bySource(record.id)?.archived).toBe(true)
-    records.remove(record.id)
+    const key = records.remove(record.id)
+    expect(todos.bySource(record.id)?.id).toBe(task.id)
+    records.restore(key)
+    expect(todos.bySource(record.id)?.id).toBe(task.id)
+    records.purge([records.remove(record.id)])
     expect(todos.restore(task.id)).toMatchObject({ content: '复核', sourceRecordId: null })
     expect(() => todos.create(input)).toThrow('来源记录已不存在')
   })
@@ -409,7 +613,10 @@ describe('TodosRepo', () => {
     expect(first).toMatchObject({ total: 10, page: 1, pageSize: 8 })
     expect(first.items).toHaveLength(8)
     expect(first.items[0]).toMatchObject({ archived: true, archivedDate: '2026-12-28' })
-    expect(todos.listArchived({ page: 2 }).items).toHaveLength(2)
+    const second = todos.listArchived({ page: 2 })
+    expect(second.items).toHaveLength(2)
+    expect(todos.listArchived({ focusId: second.items[1].id })).toEqual(second)
+    expect(todos.get(second.items[1].id)).toEqual(second.items[1])
     expect(todos.listArchived({ page: 0 }).page).toBe(1)
     expect(todos.listArchived({ keyword: '任务10' }).total).toBe(1)
     expect(todos.listArchived({ projectId: p.id }).total).toBe(3)
@@ -551,7 +758,149 @@ describe('CatalogRepo', () => {
   })
 })
 
+describe('多维工作报告', () => {
+  const date = '2026-12-30'
+  const settings = { group: 'tag' as const, template: '共 {条数} 条\n{汇总}', line: '- {项目} {类型} {时间} {内容}' }
+  it('组合排除按并集计数，只在当前周期生效', () => {
+    const projectId = projects.create({ name: '保留项目' }).id
+    const other = projects.create({ name: '其他项目' }).id
+    records.create({ date, projectId: other, content: '项目排除' })
+    records.create({ date, projectId: null, content: '无归属' })
+    records.create({ date, projectId, content: '标签排除 #内部 #开发' })
+    const single = records.create({ date, projectId, content: '单条排除' })
+    records.create({ date, projectId, content: '保留 #开发' })
+    const tag = reports.get('weekly', date).records.flatMap(r => r.tags).find(t => t.name === '内部')!
+    const doc = reports.generate('weekly', date, { ...settings, excludedProjects: [other],
+      excludedTags: [tag.id], excludedRecords: [single.id], excludeUnassigned: true })
+    expect(doc.recordCount).toBe(1)
+    expect(doc.autoText).toContain('保留 #开发')
+    expect(doc.autoText).not.toMatch(/排除|无归属/)
+    expect(reports.get('weekly', date).options).toEqual(doc.options)
+    expect(reports.get('weekly', '2027-01-10').options).toEqual(settings)
+    expect(reports.get('daily', date).recordCount).toBe(5)
+  })
+
+  it('隐藏日期与标签覆盖分组、正文与模板字段', () => {
+    records.create({ date, projectId: null, content: '验证 #内部' })
+    for (const group of ['tag', 'date'] as const) {
+      const doc = reports.generate('monthly', date, { group, hideDate: true, hideTags: true,
+        template: '{标题} {开始日期} {结束日期} {汇总}', line: '{日期} {内容} {标签}' })
+      expect(doc.autoText).not.toMatch(/内部|2026|12-30/)
+      expect(doc.autoText).toContain('验证')
+    }
+  })
+
+  it('下周计划只带入所选未完成待办，重复生成保留人工内容', () => {
+    const add = (content: string) => todos.create({ projectId: null, quadrant: 0, content }).id
+    const id = add('跟进 #内部')
+    const done = add('完成')
+    const archived = add('归档')
+    add('未选')
+    todos.toggle(done, true)
+    todos.archive(archived, date)
+    const options = { ...settings, planIds: [id, done, archived], hideTags: true }
+    const doc = reports.generate('weekly', date, options)
+    expect(doc.autoText).toContain('## 下周计划')
+    expect(doc.autoText).toContain('跟进')
+    expect(doc.autoText).not.toMatch(/内部|完成|归档|未选/)
+    expect(reports.generate('monthly', date, options).autoText).not.toContain('下周计划')
+    reports.saveDraft('weekly', date, doc.autoText, '手写')
+    expect(reports.generate('weekly', date).autoText).toBe(doc.autoText)
+    todos.toggle(id, true)
+    expect(reports.get('weekly', date).stale).toBe(true)
+    const next = reports.generate('weekly', date)
+    expect(next.autoText).not.toContain('下周计划')
+    expect(next.extraText).toBe('手写')
+    expect(reports.get('weekly', '2027-01-10').options.planIds).toBeUndefined()
+  })
+
+  it('日报只包含当天有效记录，多标签分组不重复计数', () => {
+    const input = { projectId: null, date, time: '09:30', content: '校验', kind: '测试' }
+    records.create({ ...input, labels: ['前端', '后端'] })
+    records.create({ ...input, date: '2026-12-31', content: '明天' })
+    records.remove(records.create({ ...input, content: '已删' }).id)
+    const doc = reports.generate('daily', date, settings)
+    expect(doc).toMatchObject({ periodStart: date, periodEnd: date, recordCount: 1, stale: false })
+    expect(doc.autoText).toContain('共 1 条')
+    expect(doc.autoText).toContain('## #前端')
+    expect(doc.autoText).toContain('## #后端')
+    expect(doc.autoText).toContain('日常记录 测试 09:30 校验')
+    expect(doc.autoText).not.toMatch(/明天|已删/)
+    expect(search.query('校验').some(hit => hit.kind === 'report' && hit.reportKind === 'daily')).toBe(true)
+  })
+
+  it('同类新周期继承模板，其他类型独立，重新生成保留补充', () => {
+    records.create({ projectId: null, date, content: '记录' })
+    const doc = reports.generate('weekly', date, settings)
+    expect(doc.autoText).toContain('## 未标记')
+    reports.saveDraft('weekly', date, doc.autoText, '计划\n第二行')
+    manager.reopen()
+    expect(reports.get('weekly', '2027-01-10').options).toEqual(settings)
+    expect(reports.get('monthly', date).options.group).toBe('project')
+    const next = reports.generate('weekly', date, { ...settings, group: 'date' })
+    expect(next.extraText).toBe('计划\n第二行')
+    expect(next.autoText).toContain('## 2026-12-30')
+    expect(reports.generate('monthly', date, { ...settings, group: 'kind' }).autoText).toContain('## 未分类')
+    expect(() => reports.generate('weekly', date, { ...settings, line: '无内容' })).toThrow()
+    expect(reports.get('weekly', date)).toEqual(next)
+  })
+})
+
 describe('SearchRepo', () => {
+  it('筛选后截断，Unicode 大小写、通配字符和标签匹配语义一致', () => {
+    const projectId = projects.create({ name: 'Équipe' }).id
+    const old = records.create({ projectId, date: '2020-01-01', content: 'Ångström 50%_甲', labels: ['Übergabe'] })
+    records.create({ projectId: null, date: '2026-12-31', content: '50ab甲' })
+    for (const term of ['ångström', 'équipe', 'übergabe', '%_']) {
+      expect(search.query('记录:' + term, [], { record: 1 }).map(hit => hit.id)).toEqual([old.id])
+    }
+  })
+
+  it('项目、标签、对象前缀限定范围，命令不返回数据', () => {
+    const projectId = projects.create({ name: '发布计划' }).id
+    const record = { projectId, date: '2026-12-28', content: '准备发布' }
+    records.create(record)
+    const tagged = records.create({ ...record, labels: ['发布验收'] })
+    todos.create({ projectId, content: '跟进发布', quadrant: 1 })
+    insertFile(projectId, '发布.txt')
+    expect(search.query('@发布').map(hit => hit.kind)).toEqual(['project'])
+    expect(search.query('#发布').map(hit => hit.id)).toEqual([tagged.id])
+    expect(search.query('标签：发布验收')).toEqual(search.query('#发布'))
+    expect(search.query('记录: 发布')).toHaveLength(2)
+    expect(search.query('待办：发布')[0].kind).toBe('todo')
+    expect(search.query('FILE:发布')[0].kind).toBe('file')
+    expect(search.query('>发布')).toEqual([])
+    expect(search.query('资产:发布')).toEqual([])
+    expect(search.query('@')).toHaveLength(1)
+    expect(search.query('#')).toHaveLength(1)
+  })
+
+  it('按类别独立展开超过 20 条的结果，维持排序并排除回收站', () => {
+    const projectId = projects.create({ name: '搜索范围' }).id
+    for (let i = 0; i < 31; i++) {
+      records.create({ projectId, date: '2026-12-09', time: '09:00', content: '校验 ' + i })
+      todos.create({ projectId, quadrant: 0, content: '校验 ' + i })
+    }
+    records.remove(records.create({ projectId, date: '2026-12-10', content: '校验已删' }).id)
+    const first = search.query('校验', [], { record: 7, todo: 7 })
+    const more = search.query('校验', [], { record: 27, todo: 7 })
+    expect(first).toHaveLength(14)
+    expect(more.filter(hit => hit.kind === 'todo')).toHaveLength(7)
+    expect(more.filter(hit => hit.kind === 'record')).toHaveLength(27)
+    expect(more.slice(0, 7)).toEqual(first.slice(0, 7))
+    expect(more[0].snippet).toBe('校验 30')
+  })
+
+  it('额外标签命中时展示标签，文件带入准确目录', () => {
+    const projectId = projects.create({ name: '上下文' }).id
+    records.create({ projectId, date: '2026-12-01', content: '日志', labels: ['定位标签'] })
+    expect(search.query('定位标签')[0].snippet).toContain('#定位标签')
+    const file = insertFile(projectId, '定位资料.txt')
+    expect(search.query('定位资料')[0]).toMatchObject({
+      kind: 'file', id: file, folderId: new FilesRepo(manager).getFileById(file)?.folderId
+    })
+  })
+
   it('跨项目、记录、待办、文件、资产与报告聚合检索', () => {
     const p = projects.create({ name: '星河项目', description: '网关' })
     records.create({ projectId: p.id, date: '2026-12-28', content: '星河联调' })
@@ -573,4 +922,26 @@ describe('SearchRepo', () => {
     expect(search.query('   ', unlocked)).toEqual([])
     expect(search.query('%')).toEqual([])
   })
+})
+
+it('项目历史按匹配月份计数，仅加载定位月，筛选限定在本项目', () => {
+  const projectId = projects.create({ name: '历史' }).id
+  const other = projects.create({ name: '另一项目' }).id
+  const input = { projectId, date: '2024-02-29', content: 'API 复盘', labels: ['开发'] }
+  records.create(input)
+  records.create({ ...input, projectId: other, labels: ['私有'] })
+  records.create({ ...input, date: '2026-01-02', kind: '测试' })
+  records.create({ ...input, date: '2026-01-03', content: '检查' })
+  const history = records.history({ projectId })
+  expect(history.months.map(m => [m.month, m.count])).toEqual([['2026-01', 2], ['2024-02', 1]])
+  expect(history.records.map(r => r.date)).toEqual(['2026-01-03', '2026-01-02'])
+  expect(history.labels).toEqual(['开发'])
+  expect(history.kinds).toEqual(['', '测试'])
+  expect(records.history({ projectId, month: '2025-01' }).records).toEqual([])
+  const filtered = records.history({
+    projectId, label: '开发', keyword: 'api', dateFrom: input.date, dateTo: '2026-01-02', kind: ''
+  })
+  expect(filtered.records.map(r => r.date)).toEqual([input.date])
+  expect(filtered.months).toHaveLength(1)
+  expect(records.history({ projectId, keyword: '开发', kind: '测试' }).records).toHaveLength(1)
 })

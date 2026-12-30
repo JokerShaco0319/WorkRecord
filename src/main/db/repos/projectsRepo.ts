@@ -26,15 +26,15 @@ export function excerpt(text: string, keyword = '', maxLength = 80): string {
 }
 
 const SUMMARY_SQL = `
-SELECT p.id, p.name, p.description, p.status, p.sort_order, p.created_at, p.updated_at,
-  (SELECT COUNT(*) FROM work_records r WHERE r.project_id = p.id) AS record_count,
+SELECT p.id, p.name, p.description, p.status, p.pinned, p.sort_order, p.created_at, p.updated_at,
+  (SELECT COUNT(*) FROM active_work_records r WHERE r.project_id = p.id) AS record_count,
   (SELECT COUNT(*) FROM todos t WHERE t.project_id = p.id AND t.done = 0 AND t.archived = 0) AS open_todo_count,
   (SELECT COUNT(*) FROM assets a WHERE a.project_id = p.id) AS asset_count,
   (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id) AS file_count,
   l.work_date AS last_work_date, l.content AS last_work_content
 FROM projects p
-LEFT JOIN work_records l ON l.id = (
-  SELECT r.id FROM work_records r WHERE r.project_id = p.id
+LEFT JOIN active_work_records l ON l.id = (
+  SELECT r.id FROM active_work_records r WHERE r.project_id = p.id
   ORDER BY r.work_date DESC, r.work_time DESC, r.id DESC LIMIT 1
 )`
 
@@ -43,6 +43,7 @@ interface SummaryRow {
   name: string
   description: string
   status: ProjectStatus
+  pinned: number
   sort_order: number
   created_at: string
   updated_at: string
@@ -60,6 +61,7 @@ function toSummary(row: SummaryRow): ProjectSummary {
     name: row.name,
     description: row.description,
     status: row.status,
+    pinned: row.pinned === 1,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -84,7 +86,7 @@ export class ProjectsRepo {
   list(filter: ProjectListFilter = {}): ProjectSummary[] {
     // 仅项目管理按活跃度排列，保留其他选择器的原始顺序。
     const order = filter.recentFirst
-      ? '(p.status = 0) DESC, l.work_date DESC, l.work_time DESC, l.id DESC, p.sort_order, p.id'
+      ? 'p.status, p.pinned DESC, l.work_date DESC, l.work_time DESC, l.id DESC, p.sort_order, p.id'
       : 'p.sort_order, p.id'
     const rows = this.dbManager.db
       .prepare(`${SUMMARY_SQL} ORDER BY ${order}`)
@@ -141,6 +143,11 @@ export class ProjectsRepo {
     })
   }
 
+  setPinned(id: number, pinned: boolean): ProjectSummary {
+    this.dbManager.db.prepare('UPDATE projects SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, id)
+    return this.require(id)
+  }
+
   setStatus(id: number, status: ProjectStatus): ProjectSummary {
     return this.update(id, { status })
   }
@@ -151,8 +158,7 @@ export class ProjectsRepo {
       project,
       recentRecords: new RecordsRepo(this.dbManager).list({ projectId: id, limit: 5 }),
       openTodos: new TodosRepo(this.dbManager)
-        .listActive()
-        .filter((todo) => todo.projectId === id && !todo.done)
+        .openForProject(id)
     }
   }
 

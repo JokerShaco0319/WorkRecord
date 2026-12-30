@@ -1,5 +1,7 @@
+import { PagedItems } from './PagedItems'
 import { useEffect, useState, type FormEvent } from 'react'
 import { addDaysKey, formatDateKey } from '@shared/date'
+import { extractLabels, mappedKind, recordLabels } from '@shared/labelKind'
 import { WORK_KINDS } from '@shared/icons'
 import { useAppActions, type RecordFormOptions } from '../navigation'
 import Modal, { useSubmit } from './Modal'
@@ -29,6 +31,21 @@ export default function RecordFormModal({
     record ? record.projectId : (defaults?.projectId ?? null)
   )
   const [content, setContent] = useState(record?.content ?? defaults?.content ?? '')
+  const [autoKind, setAutoKind] = useState(record ? !!record.autoKind : defaults?.kind === undefined)
+  const [mappings, setMappings] = useState(new Map<string, string>())
+  useEffect(() => {
+    if (moveOnly) return
+    let cancelled = false
+    window.api.records.labelStats().then(labels => {
+      if (!cancelled) setMappings(new Map(labels.map(label => [label.name, label.workKind ?? ''])))
+    }).catch(toast.error)
+    return () => { cancelled = true }
+  }, [dataVersion, moveOnly, toast])
+  const original = extractLabels(record?.content ?? '')
+  const extra = defaults?.labels ?? record?.labels.filter(label => !original.includes(label)) ?? []
+  const names = recordLabels(content, extra)
+  const inferred = record?.autoKind && JSON.stringify(names) === JSON.stringify([...original, ...extra])
+    ? record.kind : mappedKind(names, mappings)
   const [kind, setKind] = useState(record?.kind ?? defaults?.kind ?? '')
   const [progress, setProgress] = useState(record?.progress?.toString() ?? '')
   const [selected, setSelected] = useState<number[]>(
@@ -60,7 +77,11 @@ export default function RecordFormModal({
           label: file.relPath,
           missing: file.missing
         }))
-        setProjectFiles(options)
+        const preferred = new Set(defaults?.fileIds)
+        setProjectFiles(preferred.size ? [
+          ...options.filter(file => preferred.has(file.id)),
+          ...options.filter(file => !preferred.has(file.id))
+        ] : options)
         setKnown((current) => {
           const next = new Map(current)
           for (const file of options) {
@@ -114,6 +135,7 @@ export default function RecordFormModal({
         date,
         time,
         kind,
+        autoKind,
         progress: progress === '' ? null : Number(progress),
         content: content.trim(),
         fileIds: moveOnly ? undefined : selected,
@@ -199,34 +221,40 @@ export default function RecordFormModal({
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="field">
-            <span>类型（可选）</span>
-            <select className="input" value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="">未分类</option>
+            <span>工作类型</span>
+            <select className="input" aria-label="工作类型" value={autoKind ? 'auto' : ':' + kind}
+              onChange={event => {
+                const choice = event.target.value
+                setAutoKind(choice === 'auto')
+                if (choice !== 'auto') setKind(choice.slice(1))
+              }}>
+              <option value="auto">自动 · {inferred || '未分类'}</option>
+              <option value=":">未分类</option>
               {kinds.map((item) => (
-                <option key={item} value={item}>
+                <option key={item} value={":" + item}>
                   {item}
                 </option>
               ))}
             </select>
           </label>
-          <label className="field">
-            <span>进度 %（可选）</span>
+          <details className="self-end py-2">
+            <summary className="hint cursor-pointer">{progress === '' ? '填写进度（可选）' : '进度 ' + progress + '%'}</summary>
             <input
-              type="number"
-              className="input"
+              type="number" aria-label="进度百分比"
+              className="input mt-2"
               min={0}
               max={100}
               step={1}
               value={progress}
               onChange={(event) => setProgress(event.target.value)}
             />
-          </label>
+          </details>
         </div>
         <fieldset className="min-w-0">
-          <legend className="hint mb-1">关联文件</legend>
+          <legend className="hint mb-1">关联文件{selected.length > 0 && ` · 已选 ${selected.length} 项`}</legend>
           <div className="max-h-[130px] overflow-y-auto">
             {others.map(fileCheckbox)}
-            {projectFiles.map(fileCheckbox)}
+            <PagedItems key={projectId} items={projectFiles} render={fileCheckbox} />
             {others.length === 0 && projectFiles.length === 0 && (
               <small className="hint">
                 {projectId === null ? '选择项目后可关联其文件' : '该项目暂无文件'}

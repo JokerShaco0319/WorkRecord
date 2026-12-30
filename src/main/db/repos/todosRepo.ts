@@ -1,7 +1,7 @@
 import type { PagedResult, QuadrantIndex, TodoArchiveFilter, TodoInput, TodoItem } from '@shared/api'
 import { formatDateKey, isDateKey } from '@shared/date'
 import type { DbManager } from '../connection'
-import { includesText } from './projectsRepo'
+import type { SQLInputValue } from 'node:sqlite'
 
 const DEFAULT_PAGE_SIZE = 8
 
@@ -53,6 +53,13 @@ function checkQuadrant(quadrant: number): void {
 export class TodosRepo {
   constructor(private readonly dbManager: DbManager) {}
 
+  openForProject(projectId: number): TodoItem[] {
+    const rows = this.dbManager.db.prepare(`${SELECT_SQL}
+      WHERE t.project_id = ? AND t.archived = 0 AND t.done = 0
+      ORDER BY t.quadrant, t.sort_order, t.id`).all(projectId)
+    return (rows as unknown as TodoRow[]).map(toItem)
+  }
+
   listActive(): TodoItem[] {
     return this.query('WHERE t.archived = 0 ORDER BY t.quadrant, t.sort_order, t.id')
   }
@@ -60,23 +67,39 @@ export class TodosRepo {
   /** 页码从 1 开始 */
   listArchived(filter: TodoArchiveFilter = {}): PagedResult<TodoItem> {
     const keyword = filter.keyword?.trim()
-    const matched = this.query(
-      'WHERE t.archived = 1 ORDER BY t.archived_date DESC, t.updated_at DESC, t.id DESC'
-    ).filter(
-      (item) =>
-        (filter.projectId === undefined || item.projectId === filter.projectId) &&
-        (filter.quadrant === undefined || item.quadrant === filter.quadrant) &&
-        (!filter.month || item.archivedDate?.startsWith(filter.month)) &&
-        (!keyword || includesText(item.content, keyword) || includesText(item.projectName, keyword))
-    )
-    const page = Math.max(1, Math.trunc(filter.page ?? 1))
-    const pageSize = Math.max(1, Math.trunc(filter.pageSize ?? DEFAULT_PAGE_SIZE))
-    return {
-      items: matched.slice((page - 1) * pageSize, page * pageSize),
-      total: matched.length,
-      page,
-      pageSize
+    const db = this.dbManager.db
+    const where = ['t.archived = 1']
+    const args: SQLInputValue[] = []
+    if (filter.projectId !== undefined) {
+      where.push('t.project_id IS ?')
+      args.push(filter.projectId)
     }
+    if (filter.quadrant !== undefined) {
+      where.push('t.quadrant = ?')
+      args.push(filter.quadrant)
+    }
+    if (filter.month) {
+      where.push('substr(t.archived_date, 1, 7) = ?')
+      args.push(filter.month)
+    }
+    if (keyword) {
+      where.push('(wr_contains(t.content, ?) OR t.project_id IN (SELECT id FROM projects WHERE wr_contains(name, ?)))')
+      args.push(keyword.toLowerCase(), keyword.toLowerCase())
+    }
+    const sql = where.join(' AND ')
+    const order = 't.archived_date DESC, t.updated_at DESC, t.id DESC'
+    const total = Number(db.prepare('SELECT count(*) AS n FROM todos t WHERE ' + sql).get(...args)?.n)
+    const pageSize = Math.max(1, Math.trunc(filter.pageSize ?? DEFAULT_PAGE_SIZE))
+    let page = Math.max(1, Math.trunc(filter.page ?? 1))
+    if (filter.focusId !== undefined) {
+      const row = db.prepare(`SELECT pos FROM (
+        SELECT t.id, row_number() OVER (ORDER BY ${order}) AS pos FROM todos t WHERE ${sql}
+      ) WHERE id = ?`).get(...args, filter.focusId)
+      if (row) page = Math.ceil(Number(row.pos) / pageSize)
+    }
+    const rows = db.prepare(`${SELECT_SQL} WHERE ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...args, pageSize, (page - 1) * pageSize) as unknown as TodoRow[]
+    return { items: rows.map(toItem), total, page, pageSize }
   }
 
   listArchiveMonths(): string[] {
@@ -98,7 +121,7 @@ export class TodosRepo {
     return this.dbManager.transaction((db) => {
       const content = this.checkInput(input)
       if (input.sourceRecordId != null) {
-        if (!db.prepare('SELECT 1 FROM work_records WHERE id = ?').get(input.sourceRecordId)) {
+        if (!db.prepare('SELECT 1 FROM active_work_records WHERE id = ?').get(input.sourceRecordId)) {
           throw new Error('来源记录已不存在')
         }
         if (this.bySource(input.sourceRecordId)) throw new Error('该记录已转为待办，请打开已有待办')
@@ -119,13 +142,13 @@ export class TodosRepo {
           now,
           now
         )
-      return this.require(Number(lastInsertRowid))
+      return this.get(Number(lastInsertRowid))
     })
   }
 
   update(id: number, input: TodoInput): TodoItem {
     return this.dbManager.transaction((db) => {
-      const current = this.require(id)
+      const current = this.get(id)
       const content = this.checkInput(input)
       db.prepare(
         `UPDATE todos SET project_id = ?, quadrant = ?, content = ?, due_date = ?, sort_order = ?,
@@ -139,13 +162,13 @@ export class TodosRepo {
         new Date().toISOString(),
         id
       )
-      return this.require(id)
+      return this.get(id)
     })
   }
 
   toggle(id: number, done: boolean, today = formatDateKey(new Date())): TodoItem {
     if (!isDateKey(today)) throw new Error('日期格式无效')
-    const current = this.require(id)
+    const current = this.get(id)
     if (current.done === done) return current
     return this.set(id, 'done = ?, completed_date = ?, keep_visible = 0', done ? 1 : 0, done ? today : null)
   }
@@ -162,7 +185,7 @@ export class TodosRepo {
   setArchived(ids: number[], archived: boolean, today: string): void {
     this.dbManager.transaction(() => {
       for (const id of new Set(ids)) {
-        const item = this.require(id)
+        const item = this.get(id)
         if (item.archived === archived) continue
         if (archived) {
           if (!item.done) throw new Error('批量归档仅适用于已完成的待办')
@@ -175,7 +198,7 @@ export class TodosRepo {
   moveQuadrant(id: number, quadrant: QuadrantIndex): TodoItem {
     checkQuadrant(quadrant)
     return this.dbManager.transaction(() => {
-      if (this.require(id).quadrant === quadrant) return this.require(id)
+      if (this.get(id).quadrant === quadrant) return this.get(id)
       return this.set(id, 'quadrant = ?, sort_order = ?', quadrant, this.nextSortOrder(quadrant))
     })
   }
@@ -187,7 +210,7 @@ export class TodosRepo {
 
   restore(id: number): TodoItem {
     return this.dbManager.transaction(() => {
-      const { quadrant } = this.require(id)
+      const { quadrant } = this.get(id)
       return this.set(
         id,
         'archived = 0, archived_date = NULL, keep_visible = 1, sort_order = ?',
@@ -206,7 +229,7 @@ export class TodosRepo {
     return rows.map(toItem)
   }
 
-  private require(id: number): TodoItem {
+  get(id: number): TodoItem {
     const row = this.dbManager.db.prepare(`${SELECT_SQL} WHERE t.id = ?`).get(id) as unknown as
       | TodoRow
       | undefined
@@ -218,7 +241,7 @@ export class TodosRepo {
     this.dbManager.db
       .prepare(`UPDATE todos SET ${assignments}, updated_at = ? WHERE id = ?`)
       .run(...values, new Date().toISOString(), id)
-    return this.require(id)
+    return this.get(id)
   }
 
   private nextSortOrder(quadrant: QuadrantIndex): number {

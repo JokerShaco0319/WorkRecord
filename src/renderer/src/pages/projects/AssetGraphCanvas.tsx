@@ -1,3 +1,4 @@
+import { Icon } from '../../components/Ui'
 /**
  * 资产关系图画布：SVG 连线 + HTML 节点，交互与工作台原型一致。
  * 视口为 `translate(x, y) scale(z)`；节点坐标为画布坐标，拖动结束后批量持久化。
@@ -14,6 +15,7 @@ import {
 import type { AssetItem, AssetRelationItem } from '@shared/api'
 import Modal, { useSubmit } from '../../components/Modal'
 import { useAppActions } from '../../navigation'
+import { positionOf } from './projectBrowsing'
 import { AssetFieldList, SubtypeTag } from './AssetListView'
 
 const NODE_W = 174
@@ -167,6 +169,8 @@ export default function AssetGraphCanvas({
   onActivate,
   onSelectField,
   onCopyField,
+  onPin,
+  clipNote,
   onEdit,
   onDelete,
   onMoveNodes
@@ -186,6 +190,8 @@ export default function AssetGraphCanvas({
   onLocated: () => void
   onActivate: (assetId: number) => void
   onSelectField: (assetId: number, fieldIndex: number) => void
+  onPin: (asset: AssetItem) => void
+  clipNote: string
   onCopyField: (assetId: number, fieldIndex: number) => void
   onEdit: (asset: AssetItem) => void
   onDelete: (asset: AssetItem) => void
@@ -198,7 +204,7 @@ export default function AssetGraphCanvas({
   const miniBounds = useRef({ minX: 0, minY: 0, scale: 1 })
   const gestureRef = useRef<Gesture | null>(null)
 
-  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, z: 1, fit: false })
+  const [camera, setCamera] = useState<Camera>(() => positionOf(projectId).camera ?? { x: 0, y: 0, z: 1, fit: false })
   const cameraRef = useRef(camera)
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
   const [highlight, setHighlight] = useState(false)
@@ -230,6 +236,7 @@ export default function AssetGraphCanvas({
   latest.current = { positions, matchedIds, filtering, activeId }
 
   function applyCamera(next: Camera): void {
+    positionOf(projectId).camera = { x: next.x, y: next.y, z: next.z, fit: next.fit }
     cameraRef.current = next
     setCamera(next)
   }
@@ -564,7 +571,7 @@ export default function AssetGraphCanvas({
           <option value="">定位资产 · {matchedIds.length} 项</option>
           {matchedIds.map((id) => (
             <option key={id} value={id}>
-              {byId.get(id)?.title}
+              {byId.get(id)?.pinned ? '置顶 · ' : ''}{byId.get(id)?.title}
             </option>
           ))}
         </select>
@@ -572,11 +579,11 @@ export default function AssetGraphCanvas({
 
       <div className="my-2 flex flex-wrap items-center gap-2">
         <button type="button" className="btn" aria-label="缩小" onClick={() => zoomBy(0.8)}>
-          −
+          <Icon name="minus" />
         </button>
         <span className="min-w-[46px] text-center">{Math.round(camera.z * 100)}%</span>
         <button type="button" className="btn" aria-label="放大" onClick={() => zoomBy(1.25)}>
-          ＋
+          <Icon name="plus" />
         </button>
         <button type="button" className="btn" onClick={autoLayout}>
           自动布局
@@ -589,6 +596,8 @@ export default function AssetGraphCanvas({
         </button>
       </div>
       <div className="my-2 flex flex-wrap items-center gap-2">
+        {full && <button type="button" className="btn" data-action="graph-lock"
+          onClick={() => void window.api.security.lock().catch(toast.error)}>锁定</button>}
         <button type="button" className="btn" onClick={() => setFull(!full)}>
           {full ? '退出全屏' : '全屏'}
         </button>
@@ -740,6 +749,13 @@ export default function AssetGraphCanvas({
           </svg>
           {assets.map((asset) => {
             const point = positions.get(asset.id)!
+            // 小地图、框选及布局始终使用完整坐标；视口外不创建节点控件。
+            const left = point.x * camera.z + camera.x
+            const top = point.y * camera.z + camera.y
+            if (assets.length > 100 && (
+              left > stageSize.width + 100 || top > stageSize.height + 100 ||
+              left + NODE_W * camera.z < -100 || top + NODE_H * camera.z < -100
+            )) return null
             const isPicked = selectedSet.has(asset.id)
             const isActive = highlight && asset.id === activeId
             const isRelated = highlight && !isActive && near.has(asset.id)
@@ -780,7 +796,7 @@ export default function AssetGraphCanvas({
                   color={asset.color}
                 />
                 <b className="mt-1 block truncate" title={asset.title}>
-                  {asset.title}
+                  {asset.pinned && <Icon name="star" filled />}{asset.title}
                 </b>
                 <i
                   data-port="output"
@@ -797,16 +813,21 @@ export default function AssetGraphCanvas({
           <>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2.5">
               <b>{active.title}</b>
+              {full && <small className="hint tabular-nums">{clipNote}</small>}
               <div>
+                <button type="button" className="btn-link" aria-pressed={active.pinned} onClick={() => onPin(active)}>
+                  {active.pinned ? '取消置顶' : '置顶'}
+                </button>
                 <button type="button" className="btn-link" onClick={() => onEdit(active)}>
                   编辑资产
                 </button>
-                <button type="button" className="btn-link" onClick={() => onDelete(active)}>
+                <button type="button" className="btn-link text-danger" onClick={() => onDelete(active)}>
                   删除资产
                 </button>
               </div>
             </div>
             <AssetFieldList
+              key={active.id}
               asset={active}
               chosen={activeField}
               onSelect={(index) => onSelectField(active.id, index)}
@@ -873,7 +894,7 @@ function RelationDialog({
   return (
     <Modal title={relation ? '编辑关系' : '新建关系'} onClose={onClose} closable={!busy} width={440}>
       <p className="mb-3">
-        {sourceTitle} → {targetTitle}
+        {sourceTitle} <Icon name="right" /> {targetTitle}
       </p>
       <form onSubmit={submit}>
         <input
@@ -897,7 +918,7 @@ function RelationDialog({
               type="button"
               className="btn btn-danger mr-auto"
               disabled={busy}
-              onClick={() => commit(() => window.api.assets.removeRelation(relation.id))}
+              onClick={() => commit(() => window.api.assets.removeRelation(projectId, relation.id))}
             >
               删除关系
             </button>

@@ -1,12 +1,19 @@
+import FilePreviewModal from './FilePreviewModal'
+import { PageBar } from '../../components/PagedItems'
+import { Icon, EmptyState } from '../../components/Ui'
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type DragEvent,
   type MouseEvent as ReactMouseEvent
 } from 'react'
 import type { FolderNode, ProjectFileItem, ProjectFileTree } from '@shared/api'
+import { ActionMenu, MoreActions } from '../../components/ActionMenu'
+import { recentFiles } from './recentFiles'
 import { errorMessage, useAppActions } from '../../navigation'
+import { positionOf, useProjectScroll } from './projectBrowsing'
 import { droppedPaths, isFileDrag } from '../workbench/fileDrop'
 import {
   BatchRenameDialog,
@@ -21,6 +28,7 @@ import {
 const DRAG_TYPE = 'application/x-workrecord-file'
 /** 单击文件名延迟打开详情，留出双击用默认程序打开的时间 */
 const CLICK_DELAY_MS = 300
+const PAGE_SIZE = 100
 
 type Dialog =
   | { type: 'create-folder' }
@@ -64,14 +72,24 @@ function parseDraggedIds(data: string): Set<number> {
 }
 
 export default function ProjectFilesTab({ projectId }: { projectId: number }) {
-  const { dataVersion, notifyDataChanged, toast, openFileInfo, confirm } = useAppActions()
+  const { dataVersion, notifyDataChanged, toast, openFileInfo, openProjectRecord, confirm } = useAppActions()
+  const position = positionOf(projectId)
+  const saved = position.files
+  const treeRef = useRef<HTMLElement>(null)
+  const tableRef = useRef<HTMLDivElement>(null)
+  const [collapsed, setCollapsed] = useState(() => new Set(saved?.collapsed))
   const [tree, setTree] = useState<ProjectFileTree | null>(null)
   const [loadError, setLoadError] = useState('')
   /** null 表示「全部文件」 */
-  const [folderId, setFolderId] = useState<number | null>(null)
-  const [query, setQuery] = useState('')
-  const [onlyFavorites, setOnlyFavorites] = useState(false)
-  const [tag, setTag] = useState('')
+  const [folderId, setFolderId] = useState<number | null>(saved?.folderId ?? null)
+  const [page, setPage] = useState(saved?.page ?? 0)
+  const focus = useRef(saved?.focusId)
+  const [query, setQuery] = useState(saved?.query ?? '')
+  const [recent, setRecent] = useState(saved?.recent ?? false)
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null)
+  const [onlyFavorites, setOnlyFavorites] = useState(saved?.onlyFavorites ?? false)
+  const [tag, setTag] = useState(saved?.tag ?? '')
+  const [preview, setPreview] = useState<ProjectFileItem | null>(null)
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [overFolder, setOverFolder] = useState<number | null>(null)
@@ -98,38 +116,84 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
     }
   }, [projectId, dataVersion])
 
-  if (loadError) return <p className="form-error">{loadError}</p>
-  if (!tree) return <p className="hint">正在加载…</p>
+  const ready = !!tree && !loadError
+  useProjectScroll(projectId, 'files', ready)
+  useLayoutEffect(() => {
+    if (!ready) return
+    const nav = treeRef.current
+    const table = tableRef.current
+    if (nav) nav.scrollTop = position.files?.treeTop ?? 0
+    if (table) table.scrollLeft = position.files?.tableLeft ?? 0
+  }, [ready, position])
 
-  const folders = flattenFolders(tree.folders)
+  useLayoutEffect(() => {
+    if (!tree) return
+    if (folderId !== null && !flattenFolders(tree.folders).some(folder => folder.id === folderId)) {
+      setFolderId(null)
+      setQuery('')
+      setOnlyFavorites(false)
+      setTag('')
+      setChecked(new Set())
+      return
+    }
+    position.files = {
+      page, folderId, query, recent, onlyFavorites, tag, collapsed: [...collapsed],
+      treeTop: treeRef.current?.scrollTop ?? 0, tableLeft: tableRef.current?.scrollLeft ?? 0
+    }
+  }, [tree, position, page, folderId, query, recent, onlyFavorites, tag, collapsed])
+
+
+  const folders = flattenFolders(tree?.folders ?? [])
   const folderById = new Map(folders.map((folder) => [folder.id, folder]))
   // 选中的目录可能已在磁盘上被删除
   const current = folderId === null ? null : (folderById.get(folderId) ?? null)
 
   const scope = current ? subtreeIds(current.node) : null
-  const tagNames = [...new Set(tree.files.flatMap((file) => file.tags))].sort((a, b) =>
+  const tagNames = [...new Set((tree?.files ?? []).flatMap((file) => file.tags))].sort((a, b) =>
     a.localeCompare(b, 'zh-CN')
   )
   const activeTag = tagNames.includes(tag) ? tag : ''
   const keyword = query.trim().toLowerCase()
-  const visible = tree.files.filter(
+  const files = tree?.files ?? []
+  const visible = (recent ? recentFiles(files) : files).filter(
     (file) =>
       (!scope || scope.has(file.folderId)) &&
       (!onlyFavorites || file.favorite) &&
       (!activeTag || file.tags.includes(activeTag)) &&
       file.name.toLowerCase().includes(keyword)
   )
-  // 批量操作只作用于当前可见的已选行
+  const currentPage = Math.max(0, Math.min(page, Math.ceil(visible.length / PAGE_SIZE) - 1))
+  const rows = visible.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)
+  useLayoutEffect(() => {
+    if (!tree) return
+    const id = focus.current
+    if (id !== undefined) {
+      focus.current = undefined
+      const index = visible.findIndex(file => file.id === id)
+      if (index >= 0) setPage(Math.floor(index / PAGE_SIZE))
+    } else if (page !== currentPage) setPage(currentPage)
+  }, [tree, currentPage, page])
+  if (loadError) return <p className="form-error">{loadError}</p>
+  if (!tree) return <p className="hint">正在加载…</p>
+  const pager = <PageBar count={visible.length} size={PAGE_SIZE} page={currentPage}
+    change={next => {
+      setPage(next)
+      tableRef.current?.scrollIntoView({ block: 'start' })
+    }} />
+  // 保留跨页勾选；仅操作当前筛选范围内的已选行。
   const selected = visible.filter((file) => checked.has(file.id))
   const selectedIds = selected.map((file) => file.id)
 
   function selectFolder(id: number | null): void {
+    setPage(0)
+    setRecent(false)
     setFolderId(id)
     setQuery('')
     setChecked(new Set())
   }
 
   function clearFilters(): void {
+    setPage(0)
     setOnlyFavorites(false)
     setTag('')
     setQuery('')
@@ -153,7 +217,10 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   }
 
   function open(file: ProjectFileItem): void {
-    void guard(() => window.api.files.open(file.id))
+    void guard(async () => {
+      await window.api.files.open(file.id)
+      notifyDataChanged()
+    })
   }
 
   function showInfo(file: ProjectFileItem, linking = false): void {
@@ -320,7 +387,18 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   function folderList(nodes: FolderNode[]) {
     return nodes.map((node) =>
       node.children.length > 0 ? (
-        <details key={node.id} open>
+        <details key={node.id} open={!collapsed.has(node.id)}
+          onToggle={event => {
+            if (event.target !== event.currentTarget) return
+            const open = event.currentTarget.open
+            setCollapsed(current => {
+              if (current.has(node.id) !== open) return current
+              const next = new Set(current)
+              if (open) next.delete(node.id)
+              else next.add(node.id)
+              return next
+            })
+          }}>
           <summary className="my-0.5">{folderButton(node)}</summary>
           <div className="ml-1.5 border-l border-line pl-2.5">{folderList(node.children)}</div>
         </details>
@@ -342,6 +420,24 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
         key={file.id}
         draggable
         data-file={file.id}
+        tabIndex={0}
+        aria-keyshortcuts="Space"
+        className="focus:bg-accent-soft"
+        onClick={event => {
+          if (!(event.target as Element).closest('button,input,a')) event.currentTarget.focus()
+        }}
+        onKeyDown={event => {
+          if (event.key !== ' ' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (event.target !== event.currentTarget && !(event.target as Element).closest('[data-preview-name]')) return
+          event.preventDefault()
+          window.clearTimeout(clickTimer.current)
+          if (!event.repeat) setPreview(file)
+        }}
+        onContextMenu={event => {
+          event.preventDefault()
+          window.clearTimeout(clickTimer.current)
+          setMenu({ id: file.id, x: event.clientX, y: event.clientY })
+        }}
         onDragStart={(event) => handleRowDragStart(event, file)}
         onDragEnd={() => setOverFolder(null)}
       >
@@ -363,12 +459,12 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
               aria-pressed={file.favorite}
               onClick={() => toggleFavorite(file)}
             >
-              {file.favorite ? '★' : '☆'}
+              <Icon name="star" filled={file.favorite} />
             </button>
             <button
               type="button"
               className="btn-link min-w-0 text-left break-all"
-              title="单击查看详情，双击用默认程序打开"
+              data-preview-name="" title="空格预览，单击查看详情，双击用默认程序打开"
               onClick={(event) => handleNameClick(event, file)}
               onDoubleClick={() => {
                 window.clearTimeout(clickTimer.current)
@@ -392,53 +488,21 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           <button
             type="button"
             className="btn-link whitespace-nowrap"
-            onClick={() => showInfo(file, true)}
+            onClick={() => showInfo(file)}
           >
             {file.recordCount} 条关联
           </button>
         </td>
         <td className="align-top">
           <div className="flex flex-wrap gap-x-1 text-[13px]">
-            <button
-              type="button"
-              className="btn-link"
-              disabled={file.missing}
-              onClick={() => open(file)}
-            >
-              打开
-            </button>
-            <button
-              type="button"
-              className="btn-link"
-              disabled={file.missing}
-              onClick={() => void guard(() => window.api.files.reveal(file.id))}
-            >
-              定位
-            </button>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => setDialog({ type: 'tags', files: [file] })}
-            >
-              标签
-            </button>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => setDialog({ type: 'rename-file', file })}
-            >
-              重命名
-            </button>
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => setDialog({ type: 'move', files: [file] })}
-            >
-              移动
-            </button>
-            <button type="button" className="btn-link" onClick={() => deleteFiles([file])}>
-              删除
-            </button>
+            <button type="button" className="btn-link" disabled={file.missing} onClick={() => open(file)}>打开</button>
+            <button type="button" className="btn-link" onClick={() => showInfo(file, true)}>关联</button>
+            <button type="button" className="btn-link" aria-haspopup="menu" aria-expanded={menu?.id === file.id}
+              aria-label={'更多操作 ' + file.name} onClick={event => {
+                if (menu?.id === file.id) return setMenu(null)
+                const box = event.currentTarget.getBoundingClientRect()
+                setMenu({ id: file.id, x: box.right - 176, y: box.bottom })
+              }}><Icon name="more" /> 更多</button>
           </div>
         </td>
       </tr>
@@ -558,7 +622,28 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
     }
   }
 
+  const target = menu && visible.find(file => file.id === menu.id)
+  function actions(file: ProjectFileItem): [string, () => void][] {
+    const ids = checked.has(file.id) ? selectedIds : [file.id]
+    const items: [string, () => void][] = [
+      ['预览（空格）', () => setPreview(file)],
+      ['写日报' + (ids.length > 1 ? '（' + ids.length + ' 项）' : ''), () => openProjectRecord(projectId, ids)],
+      ['关联已有记录', () => showInfo(file, true)],
+      ['关联记录时间线', () => showInfo(file)]
+    ]
+    if (!file.missing) items.push(
+      ['打开', () => open(file)],
+      ['定位', () => void guard(() => window.api.files.reveal(file.id))],
+      ['重命名', () => setDialog({ type: 'rename-file', file })],
+      ['移动', () => setDialog({ type: 'move', files: [file] })]
+    )
+    items.push(['标签', () => setDialog({ type: 'tags', files: [file] })],
+      ['删除', () => deleteFiles([file])])
+    return items
+  }
+
   const bulkActions = [
+    { label: '用所选文件写日报', run: () => openProjectRecord(projectId, selectedIds) },
     { label: '批量移动', run: () => setDialog({ type: 'move', files: selected }) },
     { label: '批量重命名', run: () => setDialog({ type: 'batch-rename', files: selected }) },
     { label: '批量删除', run: () => deleteFiles(selected) },
@@ -569,17 +654,16 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn btn-primary" onClick={startImport}>
-          导入文件
+          <Icon name="upload" />导入文件
         </button>
         <button type="button" className="btn" onClick={() => setDialog({ type: 'create-folder' })}>
-          ＋ 新建目录
+          <Icon name="plus" /> 新建目录
         </button>
-        <button type="button" className="btn" onClick={() => setDialog({ type: 'catalog' })}>
-          标签管理
-        </button>
-        <button type="button" className="btn" disabled={rescanning} onClick={rescan}>
-          刷新索引
-        </button>
+        <MoreActions label="更多文件操作" items={[
+          ['文件标签管理', () => setDialog({ type: 'catalog' })],
+          ...(rescanning ? [] : [['刷新索引', rescan] as [string, () => void]])
+        ]} />
+        {rescanning && <small className="hint" role="status">正在刷新索引…</small>}
         <small className="hint">将文件拖到左侧目录移动 · 支持从电脑拖入文件</small>
       </div>
 
@@ -587,16 +671,26 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
         <nav
           className="max-h-[max(220px,calc(100dvh-260px))] min-w-0 overflow-auto border-line max-[759px]:border-b max-[759px]:pb-3 min-[760px]:border-r min-[760px]:pr-3"
           aria-label="项目目录"
+          ref={treeRef}
+          onScroll={event => {
+            if (position.files) position.files.treeTop = event.currentTarget.scrollTop
+          }}
         >
           <button
             type="button"
             className={`mb-1 w-full rounded-md px-2.5 py-1 text-left hover:bg-accent-soft ${
-              current ? '' : 'bg-accent-soft text-link'
+              current || recent ? '' : 'bg-accent-soft text-link'
             }`}
-            aria-current={current ? undefined : 'true'}
+            aria-current={current || recent ? undefined : 'true'}
             onClick={() => selectFolder(null)}
           >
             全部文件
+          </button>
+          <button type="button" aria-current={recent ? 'true' : undefined}
+            className={'mb-2 w-full rounded-md px-2.5 py-1 text-left hover:bg-accent-soft ' +
+              (recent ? 'bg-accent-soft text-link' : '')}
+            onClick={() => { selectFolder(null); clearFilters(); setRecent(true) }}>
+            最近文件
           </button>
           {folderList(tree.folders)}
         </nav>
@@ -623,17 +717,19 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="min-w-0 break-all">{current?.label ?? '全部文件'}</h3>
+            <h3 className="min-w-0 break-all">{recent ? '最近文件' : current?.label ?? '全部文件'}</h3>
             <input
               type="search"
               className="input !w-[220px]"
               placeholder="搜索当前范围"
               aria-label="搜索文件"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={event => { setPage(0); setQuery(event.target.value) }}
             />
           </div>
 
+          <p className="hint mt-2">点击文件行后按空格预览 · 双击文件名打开</p>
+          {recent && <p className="hint mt-2">本项目最近预览、打开、导入、关联或更新的 20 个可用文件</p>}
           {current && (
             <div className="mt-2 flex flex-wrap gap-2">
               <button
@@ -643,7 +739,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
               >
                 重命名目录
               </button>
-              <button type="button" className="btn btn-sm" onClick={() => deleteFolder(current)}>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteFolder(current)}>
                 删除目录
               </button>
             </div>
@@ -652,17 +748,17 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
             <button
               type="button"
-              className={`btn btn-sm ${onlyFavorites ? 'btn-primary' : ''}`}
+              className="btn btn-sm"
               aria-pressed={onlyFavorites}
-              onClick={() => setOnlyFavorites((value) => !value)}
+              onClick={() => { setPage(0); setOnlyFavorites(value => !value) }}
             >
-              {onlyFavorites ? '★' : '☆'} 仅收藏
+              <Icon name="star" filled={onlyFavorites} /> 仅收藏
             </button>
             <select
               className="input !w-auto !py-1"
               aria-label="按标签筛选"
               value={activeTag}
-              onChange={(event) => setTag(event.target.value)}
+              onChange={event => { setPage(0); setTag(event.target.value) }}
             >
               <option value="">全部标签</option>
               {tagNames.map((name) => (
@@ -676,43 +772,60 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
             </button>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-2" data-action="bulk-bar">
+          {selected.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2" data-action="bulk-bar">
             <small className="hint">已选 {selected.length} 项</small>
+            {visible.length > PAGE_SIZE && <>
+              <button className="btn-link text-sm" onClick={() => setChecked(new Set(visible.map(file => file.id)))}>
+                全选筛选结果（{visible.length}）
+              </button>
+              <button className="btn-link text-sm" onClick={() => setChecked(new Set())}>取消全选</button>
+            </>}
             {bulkActions.map((action) => (
               <button
                 key={action.label}
                 type="button"
-                className="btn btn-sm"
-                disabled={selected.length === 0}
+                className={action.label === '批量删除' ? 'btn btn-sm btn-danger' : 'btn btn-sm'}
                 onClick={action.run}
               >
                 {action.label}
               </button>
             ))}
-          </div>
+          </div>}
 
+          {pager}
           {visible.length === 0 ? (
-            <p className="hint mt-4 py-4">暂无文件</p>
+            keyword || activeTag || onlyFavorites
+              ? <EmptyState icon="search" title="没有匹配的文件">
+                  <button className="btn-link" onClick={clearFilters}>清空筛选</button>
+                </EmptyState>
+              : <EmptyState icon="projects" title={recent ? '暂无最近文件' : '此处暂无文件'}>
+                  拖入电脑上的文件，或<button className="btn-link" onClick={startImport}>导入文件</button>
+                </EmptyState>
           ) : (
-            <div className="mt-3 overflow-x-auto">
+            <div className="mt-3 overflow-x-auto" ref={tableRef}
+              onScroll={event => {
+                if (position.files) position.files.tableLeft = event.currentTarget.scrollLeft
+              }}>
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>
                       <input
                         type="checkbox"
-                        aria-label="全选"
-                        checked={selected.length === visible.length}
-                        ref={(element) => {
-                          if (!element) return
-                          element.indeterminate =
-                            selected.length > 0 && selected.length < visible.length
+                        aria-label="全选当前页" title="全选当前页"
+                        checked={rows.every(file => checked.has(file.id))}
+                        ref={element => {
+                          if (element) element.indeterminate = rows.some(file => checked.has(file.id)) &&
+                            !rows.every(file => checked.has(file.id))
                         }}
-                        onChange={(event) =>
-                          setChecked(
-                            new Set(event.target.checked ? visible.map((file) => file.id) : [])
-                          )
-                        }
+                        onChange={event => {
+                          const next = new Set(checked)
+                          for (const file of rows) {
+                            if (event.target.checked) next.add(file.id)
+                            else next.delete(file.id)
+                          }
+                          setChecked(next)
+                        }}
                       />
                     </th>
                     <th>文件与位置</th>
@@ -720,13 +833,17 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
                     <th>操作</th>
                   </tr>
                 </thead>
-                <tbody>{visible.map(fileRow)}</tbody>
+                <tbody>{rows.map(fileRow)}</tbody>
               </table>
             </div>
           )}
+          {pager}
         </div>
       </section>
 
+      {menu && target && <ActionMenu key={target.id} label="文件操作" x={menu.x} y={menu.y}
+        close={() => setMenu(null)} items={actions(target)} />}
+      {preview && <FilePreviewModal file={preview} close={() => setPreview(null)} open={() => open(preview)} />}
       {renderDialog()}
     </>
   )
