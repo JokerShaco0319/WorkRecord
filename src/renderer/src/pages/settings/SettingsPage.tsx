@@ -66,7 +66,7 @@ export default function SettingsPage() {
           </button>
         ))}
       </div>
-      <div className="settings-list" role="tabpanel" aria-label={TABS[tab]}>
+      <div key={tab} className="settings-list" role="tabpanel" aria-label={TABS[tab]}>
         {tab === 0 && <DataTab />}
         {tab === 1 && <BackupTab />}
         {tab === 2 && <SecurityTab />}
@@ -652,6 +652,11 @@ function ShortcutForm() {
         </p>
       )}
       <div className="setting-actions py-3">
+        {(keys.search !== settings.shortcutSearch || keys.quick !== settings.shortcutQuickCapture) &&
+          <button type="button" className="btn" disabled={busy} onClick={() => {
+            setError('')
+            setKeys({ search: settings.shortcutSearch, quick: settings.shortcutQuickCapture })
+          }}>取消更改</button>}
         <button type="submit" className="btn btn-primary" disabled={busy}>
           保存快捷键
         </button>

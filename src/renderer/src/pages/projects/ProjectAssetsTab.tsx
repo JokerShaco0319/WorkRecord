@@ -1,3 +1,4 @@
+import { nodeAt } from './workspace'
 import { MoreActions } from '../../components/ActionMenu'
 import { Icon } from '../../components/Ui'
 /** 项目资产管理：统一密码门禁、列表与关系图 */
@@ -166,7 +167,7 @@ type ViewMode = 'list' | 'graph'
 type KindFilter = 'all' | 'account' | 'hardware' | number
 
 type Dialog =
-  | { type: 'asset'; hardware: boolean; asset?: AssetItem }
+  | { type: 'asset'; hardware: boolean; asset?: AssetItem; point?: { x: number; y: number } }
   | { type: 'delete'; asset: AssetItem }
   | { type: 'subtypes' }
   | { type: 'import' }
@@ -189,6 +190,15 @@ function AssetWorkspace({
   const [bundle, setBundle] = useState<ProjectAssetBundle | null>(null)
   const [subtypes, setSubtypes] = useState<AssetSubtypeItem[]>([])
   const [loadError, setLoadError] = useState('')
+  const [compact, setCompact] = useState(false)
+  function createAsset(hardware: boolean, point?: { x: number; y: number }) {
+    if (mode === 'graph' && !point) {
+      const stage = document.querySelector<HTMLElement>('[data-action=asset-stage]')
+      const camera = positionOf(projectId).camera ?? { x: 0, y: 0, z: 1 }
+      if (stage) point = nodeAt({ x: stage.clientWidth / 2, y: stage.clientHeight / 2 }, camera)
+    }
+    setDialog({ type: 'asset', hardware, point })
+  }
   const [mode, setMode] = useState<ViewMode>(() => positionOf(projectId).mode ?? 'list')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('all')
@@ -233,7 +243,7 @@ function AssetWorkspace({
     }
   }, [projectId, dataVersion])
 
-  useProjectScroll(projectId, 'assets', !!bundle && !loadError)
+  useProjectScroll(projectId, 'assets', !!bundle && !loadError && mode === 'list')
   const assets = bundle?.assets ?? []
   const relations = bundle?.relations ?? []
   // 选中的子类型可能已被删除
@@ -321,6 +331,11 @@ function AssetWorkspace({
     if (target?.closest?.('input,textarea,select,[contenteditable="true"]')) return
     if (document.querySelector('[aria-modal="true"]')) return
     const key = event.key.toLowerCase()
+    if (key === 'n' && !event.shiftKey && target?.closest('.asset-workspace')) {
+      event.preventDefault()
+      createAsset(false)
+      return
+    }
     if (key !== 'b' && key !== 'c') return
     if (event.shiftKey && (key !== 'c' || activeField < 0)) return
     // 页面上有划选文字时保留系统复制
@@ -391,7 +406,10 @@ function AssetWorkspace({
       : [...assets, saved]
     setBundle((current) => current && { ...current, assets: next })
     setDialog(null)
-    reveal(saved.id, next)
+    if (mode === 'graph') {
+      resetFilters()
+      select(saved.id)
+    } else reveal(saved.id, next)
     notifyDataChanged()
   }
 
@@ -411,9 +429,9 @@ function AssetWorkspace({
   const remove = (asset: AssetItem): void => setDialog({ type: 'delete', asset })
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex gap-2.5">
+    <div className="asset-workspace">
+      <div className="asset-actions">
+        <div className="flex gap-1">
           {(['list', 'graph'] as const).map((value) => (
             <button
               key={value}
@@ -427,53 +445,17 @@ function AssetWorkspace({
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            className="btn btn-primary"
-            data-action="add-account"
-            onClick={() => setDialog({ type: 'asset', hardware: false })}
-          >
-            <Icon name="plus" /> 新增账号
-          </button>
-          <button
-            type="button"
-            className="btn"
-            data-action="add-hardware"
-            onClick={() => setDialog({ type: 'asset', hardware: true })}
-          >
-            <Icon name="plus" /> 新增硬件
-          </button>
-          <MoreActions label="更多资产操作" items={[
-            ['导入加密文档', () => setDialog({ type: 'import' })],
-            ['资产子类型管理', () => setDialog({ type: 'subtypes' })]
-          ]} />
-        </div>
-      </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <small className="hint">
-          已允许的字段可单击查看 15 秒 · 双击复制或选中后 Ctrl+Shift+C · Ctrl+B 登录名 / 型号 · Ctrl+C 密码 / 位置
-        </small>
-        <label className="flex items-center gap-1.5 text-[13px]">
-          剪贴板过期
-          <select
-            className="input !w-auto !py-1"
-            aria-label="剪贴板过期"
-            value={expiry}
-            onChange={(event) =>
-              void updateSettings({ clipboardExpirySeconds: Number(event.target.value) }).catch(
-                toast.error
-              )
-            }
-          >
-            {expiryOptions.map((seconds) => (
-              <option key={seconds} value={seconds}>
-                {seconds > 0 ? `${seconds} 秒` : '不自动清除'}
-              </option>
-            ))}
-          </select>
-        </label>
+        <button className="btn btn-primary" data-action="add-account" aria-label="新增账号" title="新增账号 (Ctrl+N)" onClick={() => createAsset(false)}>
+          <Icon name="plus" />新增账号</button>
+        <button className="btn" data-action="add-hardware" aria-label="新增硬件" title="新增硬件" onClick={() => createAsset(true)}>
+          <Icon name="plus" />新增硬件</button>
+        <MoreActions label="更多资产操作" items={[
+          ['导入加密文档', () => setDialog({ type: 'import' })],
+          ['资产子类型管理', () => setDialog({ type: 'subtypes' })],
+          [compact ? '显示最近访问' : '收起最近访问', () => setCompact(!compact)],
+          ...expiryOptions.map(seconds => ['剪贴板 · ' + (seconds ? seconds + ' 秒' : '不自动清除') + (seconds === expiry ? ' ✓' : ''),
+            () => void updateSettings({ clipboardExpirySeconds: seconds }).catch(toast.error)] as [string, () => void])
+        ]} />
         <button
           type="button"
           className="btn"
@@ -487,7 +469,7 @@ function AssetWorkspace({
         </small>
       </div>
 
-      <div className="my-3 flex flex-wrap items-center gap-2">
+      <div className="asset-filters flex items-center gap-2">
         <input
           ref={searchRef}
           type="search"
@@ -530,7 +512,7 @@ function AssetWorkspace({
         </button>
       </div>
 
-      <div aria-label="最近访问的资产" className="my-2 flex flex-wrap items-center gap-2 text-sm">
+      {!compact && recentAssets.length > 0 && <div aria-label="最近访问的资产" className="my-2 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">最近访问</span>
         {recentAssets.map(item => <button key={item.id} className="btn btn-sm"
           onClick={() => reveal(item.id, assets)}>{item.label}</button>)}
@@ -539,7 +521,7 @@ function AssetWorkspace({
           delete positionOf(projectId).recentAssetIds
           setRecentIds([])
         }}>清空</button>}
-      </div>
+      </div>}
       {mode === 'list' ? (
         <AssetListView
           filtered={!!keyword || activeKind !== 'all'}
@@ -552,7 +534,7 @@ function AssetWorkspace({
           onPageChange={(next) => {
             setPage(next)
             setActiveField(-1)
-            searchRef.current?.scrollIntoView({ block: 'nearest' })
+            document.querySelector('.asset-list')?.scrollTo(0, 0)
           }}
           onSelect={select}
           onCopy={(id, index) => void copyField(id, index)}
@@ -565,7 +547,7 @@ function AssetWorkspace({
           onDelete={remove}
         />
       ) : (
-        <AssetGraphCanvas
+        <AssetGraphCanvas onCreate={createAsset}
           projectId={projectId}
           onPin={togglePin}
           clipNote={clipNote}
@@ -590,6 +572,7 @@ function AssetWorkspace({
       {dialog?.type === 'asset' && (
         <AssetFormModal
           projectId={projectId}
+          point={dialog.point}
           hardware={dialog.hardware}
           asset={dialog.asset}
           subtypes={subtypes}

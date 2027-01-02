@@ -32,7 +32,7 @@ export default function AppShell({ route, toast, dismissToast, children }: Props
   useEffect(() => {
     function focusRegion(event: KeyboardEvent) {
       if (event.key !== 'F6' || event.altKey || event.ctrlKey || event.metaKey || event.isComposing ||
-          event.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"], [data-action="graph-lock"]')) return
+          event.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"], [data-full="true"]')) return
       const regions = ['.app-sidebar', '.app-main', '.toast']
         .map(selector => document.querySelector<HTMLElement>(selector))
         .filter((element): element is HTMLElement => !!element)
@@ -114,7 +114,7 @@ export default function AppShell({ route, toast, dismissToast, children }: Props
           >
             <Icon name={dark ? 'sun' : 'moon'} />{dark ? '浅色模式' : '深色模式'}
           </button>
-          <span className="side-version">个人工作库 · {currentVersion || '0.5.22'}</span>
+          <span className="side-version">个人工作库 · {currentVersion || '0.5.39'}</span>
         </footer>
       </aside>
 

@@ -10,6 +10,7 @@ interface Props {
   projectId: number
   fileId: number
   /** 打开后直接进入关联记录视图 */
+  inline?: boolean
   linking?: boolean
   onClose: () => void
 }
@@ -40,6 +41,7 @@ function recordMeta(record: WorkRecordItem): string {
 export default function FileInfoModal({
   projectId,
   fileId,
+  inline,
   linking: startInLinking,
   onClose
 }: Props) {
@@ -104,6 +106,7 @@ export default function FileInfoModal({
   }, [startInLinking, detail])
 
   if (!detail || loadError) {
+    if (inline) return <p>{loadError || "正在加载…"}</p>
     return (
       <Modal title="文件详情" onClose={onClose} width={620}>
         <p className={loadError ? 'form-error' : 'hint'}>{loadError || '正在加载…'}</p>
@@ -151,8 +154,7 @@ export default function FileInfoModal({
 
 
   const openFile = () => void window.api.files.open(fileId).then(() => notifyDataChanged()).catch(toast.error)
-  return <>
-    <Modal title={file.name} onClose={onClose} width={620}>
+  const body = <>
       <p className="hint">{[projectName, ...folderPath].join(' / ')}</p>
       {file.missing && <p className="form-error mt-1">文件已移走或缺失</p>}
 
@@ -243,7 +245,10 @@ export default function FileInfoModal({
           {records.length === 0 && <p className="hint mt-1">暂无关联的工作记录</p>}
         </section>
       )}
-    </Modal>
+  </>
+  return <>
+    {inline ? <div className="break-all"><h3>{file.name}</h3>{body}</div>
+      : <Modal title={file.name} onClose={onClose} width={620}>{body}</Modal>}
     {preview && <FilePreviewModal file={file} close={() => setPreview(false)} open={openFile} />}
   </>
 }

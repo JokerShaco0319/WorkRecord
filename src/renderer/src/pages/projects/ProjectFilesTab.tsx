@@ -1,3 +1,6 @@
+import { fileScope } from './workspace'
+import { usePanel, SidePanel } from '../../components/SidePanel'
+import FileInfoModal from '../../components/FileInfoModal'
 import FilePreviewModal from './FilePreviewModal'
 import { PageBar } from '../../components/PagedItems'
 import { Icon, EmptyState } from '../../components/Ui'
@@ -7,7 +10,7 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type MouseEvent as ReactMouseEvent
+
 } from 'react'
 import type { FolderNode, ProjectFileItem, ProjectFileTree } from '@shared/api'
 import { ActionMenu, MoreActions } from '../../components/ActionMenu'
@@ -26,8 +29,6 @@ import {
 
 /** 应用内文件行拖拽专用类型，与电脑文件拖入互不干扰 */
 const DRAG_TYPE = 'application/x-workrecord-file'
-/** 单击文件名延迟打开详情，留出双击用默认程序打开的时间 */
-const CLICK_DELAY_MS = 300
 const PAGE_SIZE = 100
 
 type Dialog =
@@ -72,7 +73,7 @@ function parseDraggedIds(data: string): Set<number> {
 }
 
 export default function ProjectFilesTab({ projectId }: { projectId: number }) {
-  const { dataVersion, notifyDataChanged, toast, openFileInfo, openProjectRecord, confirm } = useAppActions()
+  const { dataVersion, notifyDataChanged, toast, openProjectRecord, confirm } = useAppActions()
   const position = positionOf(projectId)
   const saved = position.files
   const treeRef = useRef<HTMLElement>(null)
@@ -80,7 +81,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   const [collapsed, setCollapsed] = useState(() => new Set(saved?.collapsed))
   const [tree, setTree] = useState<ProjectFileTree | null>(null)
   const [loadError, setLoadError] = useState('')
-  /** null 表示「全部文件」 */
+
   const [folderId, setFolderId] = useState<number | null>(saved?.folderId ?? null)
   const [page, setPage] = useState(saved?.page ?? 0)
   const focus = useRef(saved?.focusId)
@@ -90,14 +91,38 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   const [onlyFavorites, setOnlyFavorites] = useState(saved?.onlyFavorites ?? false)
   const [tag, setTag] = useState(saved?.tag ?? '')
   const [preview, setPreview] = useState<ProjectFileItem | null>(null)
-  const [checked, setChecked] = useState<Set<number>>(new Set())
+  const [checked, setChecked] = useState<Set<number>>(() => new Set(saved?.checked))
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [overFolder, setOverFolder] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const [rescanning, setRescanning] = useState(false)
-  const clickTimer = useRef<number | undefined>(undefined)
-
-  useEffect(() => () => window.clearTimeout(clickTimer.current), [])
+  const panel = usePanel('fileTree')
+  const [detail, setDetail] = useState<{ id: number; linking: boolean } | null>(null)
+  const [recursive, setRecursive] = useState(saved?.recursive ?? false)
+  const [all, setAll] = useState(saved?.all ?? false)
+  type Place = { folderId: number | null; recent: boolean; all: boolean; onlyFavorites: boolean }
+  const history = useRef<{ back: Place[]; forward: Place[] }>({ back: [], forward: [] })
+  const place = { folderId, recent, all, onlyFavorites }
+  const treeTop = useRef(saved?.treeTop ?? 0)
+  useLayoutEffect(() => {
+    if (treeRef.current) treeRef.current.scrollTop = treeTop.current
+  }, [detail, panel.open, tree])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || (e.target as Element)?.closest?.('.app-sidebar') || document.querySelector('[aria-modal=true],[role=menu]') ||
+        (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')) return
+      if (e.key === 'Escape' && detail) setDetail(null)
+      else if (e.key === 'Escape' && !panel.wide && panel.open) panel.show(false)
+      else if (e.key === 'F5' && !rescanning) rescan()
+      else if (e.key === 'Backspace' && (current || all || recent)) selectFolder(current?.node.parentId ?? null)
+      else if (e.altKey && e.key === 'ArrowLeft') travel('back')
+      else if (e.altKey && e.key === 'ArrowRight') travel('forward')
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -128,6 +153,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
 
   useLayoutEffect(() => {
     if (!tree) return
+    if (detail && !tree.files.some(item => item.id === detail.id)) setDetail(null)
     if (folderId !== null && !flattenFolders(tree.folders).some(folder => folder.id === folderId)) {
       setFolderId(null)
       setQuery('')
@@ -137,10 +163,10 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
       return
     }
     position.files = {
-      page, folderId, query, recent, onlyFavorites, tag, collapsed: [...collapsed],
-      treeTop: treeRef.current?.scrollTop ?? 0, tableLeft: tableRef.current?.scrollLeft ?? 0
+      page, folderId, query, recent, all, recursive, onlyFavorites, tag, collapsed: [...collapsed],
+      checked: [...checked], treeTop: treeTop.current, tableLeft: tableRef.current?.scrollLeft ?? 0
     }
-  }, [tree, position, page, folderId, query, recent, onlyFavorites, tag, collapsed])
+  }, [tree, position, page, folderId, query, recent, all, recursive, onlyFavorites, tag, collapsed, checked])
 
 
   const folders = flattenFolders(tree?.folders ?? [])
@@ -148,16 +174,23 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   // 选中的目录可能已在磁盘上被删除
   const current = folderId === null ? null : (folderById.get(folderId) ?? null)
 
-  const scope = current ? subtreeIds(current.node) : null
+  const crumbs: FolderNode[] = []
+  for (let node = current?.node; node; node = node.parentId ? folderById.get(node.parentId)?.node : undefined)
+    crumbs.unshift(node)
+  const flat = all || recent
   const tagNames = [...new Set((tree?.files ?? []).flatMap((file) => file.tags))].sort((a, b) =>
     a.localeCompare(b, 'zh-CN')
   )
   const activeTag = tagNames.includes(tag) ? tag : ''
   const keyword = query.trim().toLowerCase()
+  const scope = current && recursive && keyword ? subtreeIds(current.node) : null
+  const children = flat || activeTag || onlyFavorites ? [] : (current?.node.children ?? tree?.folders ?? [])
+    .filter(folder => folder.name.toLowerCase().includes(keyword))
   const files = tree?.files ?? []
+  const inScope = fileScope(folderId, flat, scope, (recursive && !!keyword) || !!activeTag || onlyFavorites)
   const visible = (recent ? recentFiles(files) : files).filter(
     (file) =>
-      (!scope || scope.has(file.folderId)) &&
+      inScope(file.folderId) &&
       (!onlyFavorites || file.favorite) &&
       (!activeTag || file.tags.includes(activeTag)) &&
       file.name.toLowerCase().includes(keyword)
@@ -170,30 +203,59 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
     if (id !== undefined) {
       focus.current = undefined
       const index = visible.findIndex(file => file.id === id)
-      if (index >= 0) setPage(Math.floor(index / PAGE_SIZE))
+      if (index >= 0) {
+        setPage(Math.floor(index / PAGE_SIZE))
+        requestAnimationFrame(() => tableRef.current?.querySelector<HTMLElement>('[data-file="' + id + '"]')?.focus())
+      }
     } else if (page !== currentPage) setPage(currentPage)
-  }, [tree, currentPage, page])
+  }, [tree, currentPage, page, folderId, all, recent, query])
   if (loadError) return <p className="form-error">{loadError}</p>
   if (!tree) return <p className="hint">正在加载…</p>
   const pager = <PageBar count={visible.length} size={PAGE_SIZE} page={currentPage}
     change={next => {
       setPage(next)
-      tableRef.current?.scrollIntoView({ block: 'start' })
+      tableRef.current?.scrollTo(0, 0)
     }} />
   // 保留跨页勾选；仅操作当前筛选范围内的已选行。
   const selected = visible.filter((file) => checked.has(file.id))
   const selectedIds = selected.map((file) => file.id)
 
-  function selectFolder(id: number | null): void {
+  function travel(direction: 'back' | 'forward') {
+    let next = history.current[direction].pop()
+    while (next?.folderId && !folderById.has(next.folderId)) next = history.current[direction].pop()
+    if (!next) return
+    history.current[direction === 'back' ? 'forward' : 'back'].push(place)
+    selectFolder(next.folderId, next, false)
+  }
+
+  function selectFolder(id: number | null, view: Partial<Place> = {}, remember = true): void {
+    if (remember) {
+      history.current.back.push(place)
+      if (history.current.back.length > 100) history.current.back.shift()
+      history.current.forward = []
+    }
+    setDetail(null)
+    if (!panel.wide) panel.show(false)
     setPage(0)
-    setRecent(false)
+    setRecent(!!view.recent)
+    setAll(!!view.all)
+    setOnlyFavorites(!!view.onlyFavorites)
+    setTag('')
     setFolderId(id)
     setQuery('')
     setChecked(new Set())
+    tableRef.current?.scrollTo(0, 0)
+    setCollapsed(prev => {
+      const next = new Set(prev)
+      for (let parent = id && folderById.get(id)?.node.parentId; parent; parent = folderById.get(parent)?.node.parentId)
+        next.delete(parent)
+      return next
+    })
   }
 
   function clearFilters(): void {
     setPage(0)
+    setRecursive(false)
     setOnlyFavorites(false)
     setTag('')
     setQuery('')
@@ -224,16 +286,8 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   }
 
   function showInfo(file: ProjectFileItem, linking = false): void {
-    openFileInfo({ projectId, fileId: file.id, linking })
-  }
-
-  function handleNameClick(event: ReactMouseEvent, file: ProjectFileItem): void {
-    window.clearTimeout(clickTimer.current)
-    // detail 为 0 是键盘触发，为 2 是双击的第二次点击
-    if (event.detail === 0) showInfo(file)
-    else if (event.detail === 1) {
-      clickTimer.current = window.setTimeout(() => showInfo(file), CLICK_DELAY_MS)
-    }
+    if (!checked.has(file.id)) setChecked(new Set([file.id]))
+    setDetail({ id: file.id, linking })
   }
 
   function toggleFavorite(file: ProjectFileItem): void {
@@ -328,7 +382,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   }
 
   function handleRowDragStart(event: DragEvent, file: ProjectFileItem): void {
-    window.clearTimeout(clickTimer.current)
+
     const ids = checked.has(file.id) ? selectedIds : [file.id]
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids))
     event.dataTransfer.effectAllowed = 'move'
@@ -341,6 +395,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
       onDragOver(event: DragEvent): void {
         if (!accepts(event)) return
         event.preventDefault()
+        event.stopPropagation()
         event.dataTransfer.dropEffect = isFileDrag(event.dataTransfer) ? 'copy' : 'move'
         setOverFolder(targetId)
       },
@@ -350,6 +405,8 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
       onDrop(event: DragEvent): void {
         if (!accepts(event)) return
         event.preventDefault()
+        event.stopPropagation()
+        setDropping(false)
         setOverFolder(null)
         if (isFileDrag(event.dataTransfer)) {
           dropFromSystem(droppedPaths(event.dataTransfer), targetId)
@@ -367,47 +424,37 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
     return (
       <button
         type="button"
-        className={`rounded-md px-2.5 py-1 text-left break-all hover:bg-accent-soft ${
+        className={`rounded-md px-1 py-1 text-left hover:bg-accent-soft ${
           active ? 'bg-accent-soft text-link' : ''
         } ${overFolder === folder.id ? 'dropping' : ''}`}
         aria-current={active ? 'true' : undefined}
         data-folder={folder.id}
-        onClick={(event) => {
-          // 按钮位于 <summary> 内，需阻止默认行为，点目录名只选中不折叠
+        title={folderPath(folder.id)} onClick={() => selectFolder(folder.id)}
+        onKeyDown={event => {
+          if (event.key !== 'F2') return
           event.preventDefault()
-          selectFolder(folder.id)
+          setDialog({ type: 'rename-folder', folder })
         }}
         {...folderDropHandlers(folder.id)}
       >
-        {folder.name}
+        <Icon name="projects" /> {folder.name}
       </button>
     )
   }
 
   function folderList(nodes: FolderNode[]) {
-    return nodes.map((node) =>
-      node.children.length > 0 ? (
-        <details key={node.id} open={!collapsed.has(node.id)}
-          onToggle={event => {
-            if (event.target !== event.currentTarget) return
-            const open = event.currentTarget.open
-            setCollapsed(current => {
-              if (current.has(node.id) !== open) return current
-              const next = new Set(current)
-              if (open) next.delete(node.id)
-              else next.add(node.id)
-              return next
-            })
-          }}>
-          <summary className="my-0.5">{folderButton(node)}</summary>
-          <div className="ml-1.5 border-l border-line pl-2.5">{folderList(node.children)}</div>
-        </details>
-      ) : (
-        <div key={node.id} className="my-0.5 pl-3.5">
-          {folderButton(node)}
-        </div>
-      )
-    )
+    return nodes.map(node => <div key={node.id}>
+      <div className="folder-row">
+        {node.children.length ? <button aria-label={'展开或收起 ' + node.name} aria-expanded={!collapsed.has(node.id)}
+          onClick={() => setCollapsed(old => {
+            const next = new Set(old)
+            if (!next.delete(node.id)) next.add(node.id)
+            return next
+          })}><Icon name={collapsed.has(node.id) ? 'right' : 'down'} /></button> : <span />}
+        {folderButton(node)}
+      </div>
+      {!collapsed.has(node.id) && !!node.children.length && <div className="ml-4">{folderList(node.children)}</div>}
+    </div>)
   }
 
   function folderPath(id: number): string {
@@ -424,18 +471,47 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
         aria-keyshortcuts="Space"
         className="focus:bg-accent-soft"
         onClick={event => {
-          if (!(event.target as Element).closest('button,input,a')) event.currentTarget.focus()
+          if ((event.target as Element).closest('button:not([data-preview-name]),input,a')) return
+          event.currentTarget.focus()
+          if (event.ctrlKey) toggleChecked(file.id, !checked.has(file.id))
+          else setChecked(new Set([file.id]))
         }}
         onKeyDown={event => {
+          if (event.target === event.currentTarget && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault()
+            const index = rows.indexOf(file)
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 :
+              index + (event.key === 'ArrowUp' ? -1 : 1)
+            const item = rows[next]
+            if (item) {
+              tableRef.current?.querySelector<HTMLElement>('[data-file="' + item.id + '"]')?.focus()
+              if (!event.ctrlKey) setChecked(new Set([item.id]))
+            }
+            return
+          }
+          if (event.key === 'F2' && !file.missing) {
+            event.preventDefault()
+            setDialog({ type: 'rename-file', file })
+            return
+          }
+          if (event.altKey && event.key === 'Enter') {
+            event.preventDefault()
+            showInfo(file)
+            return
+          }
+          if (event.key === 'Enter' && (event.target === event.currentTarget ||
+            (event.target as Element).closest('[data-preview-name]')) && !file.missing) {
+            event.preventDefault()
+            open(file)
+          }
           if (event.key !== ' ' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
           if (event.target !== event.currentTarget && !(event.target as Element).closest('[data-preview-name]')) return
           event.preventDefault()
-          window.clearTimeout(clickTimer.current)
+
           if (!event.repeat) setPreview(file)
         }}
         onContextMenu={event => {
           event.preventDefault()
-          window.clearTimeout(clickTimer.current)
           setMenu({ id: file.id, x: event.clientX, y: event.clientY })
         }}
         onDragStart={(event) => handleRowDragStart(event, file)}
@@ -464,10 +540,8 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
             <button
               type="button"
               className="btn-link min-w-0 text-left break-all"
-              data-preview-name="" title="空格预览，单击查看详情，双击用默认程序打开"
-              onClick={(event) => handleNameClick(event, file)}
+              data-preview-name="" title={file.name + " · 空格预览，Alt+Enter 详情"}
               onDoubleClick={() => {
-                window.clearTimeout(clickTimer.current)
                 if (!file.missing) open(file)
               }}
             >
@@ -481,7 +555,8 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
                 {name}
               </span>
             ))}
-            <small className="hint">{folderPath(file.folderId)}</small>
+            <button className="btn-link truncate text-xs max-w-52" title={folderPath(file.folderId)}
+              onClick={() => { focus.current = file.id; selectFolder(file.folderId) }}>{folderPath(file.folderId)}</button>
           </div>
         </td>
         <td className="align-top">
@@ -626,6 +701,7 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
   function actions(file: ProjectFileItem): [string, () => void][] {
     const ids = checked.has(file.id) ? selectedIds : [file.id]
     const items: [string, () => void][] = [
+      ['文件详情', () => showInfo(file)],
       ['预览（空格）', () => setPreview(file)],
       ['写日报' + (ids.length > 1 ? '（' + ids.length + ' 项）' : ''), () => openProjectRecord(projectId, ids)],
       ['关联已有记录', () => showInfo(file, true)],
@@ -664,39 +740,45 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           ...(rescanning ? [] : [['刷新索引', rescan] as [string, () => void]])
         ]} />
         {rescanning && <small className="hint" role="status">正在刷新索引…</small>}
-        <small className="hint">将文件拖到左侧目录移动 · 支持从电脑拖入文件</small>
+          {selected.length > 0 && <div className="flex items-center gap-2" data-action="bulk-bar">
+            <small className="hint">已选 {selected.length} 项</small>
+            {visible.length > PAGE_SIZE && <>
+              <button className="btn-link text-sm" onClick={() => setChecked(new Set(visible.map(file => file.id)))}>
+                全选筛选结果（{visible.length}）
+              </button>
+              <button className="btn-link text-sm" onClick={() => setChecked(new Set())}>取消全选</button>
+            </>}
+            <MoreActions text="批量操作" label="批量操作" items={bulkActions.map(action => [action.label, action.run])} />
+          </div>}
+
+        <button className="btn ml-auto" aria-expanded={panel.open && !detail}
+          onClick={() => { panel.show(!!detail || !panel.open); setDetail(null) }}>目录</button>
       </div>
 
-      <section className="file-browser card mt-4 grid grid-cols-1 gap-5 min-[760px]:grid-cols-[clamp(150px,15vw,300px)_minmax(0,1fr)]">
+      <div className="workspace-split" ref={panel.root}>
+        {detail ? <SidePanel panel={panel} title="文件详情" close={() => setDetail(null)}>
+          <FileInfoModal inline key={detail.id + String(detail.linking)} projectId={projectId} fileId={detail.id}
+            linking={detail.linking} onClose={() => setDetail(null)} />
+        </SidePanel> : panel.open && <SidePanel panel={panel} title="项目目录">
         <nav
-          className="max-h-[max(220px,calc(100dvh-260px))] min-w-0 overflow-auto border-line max-[759px]:border-b max-[759px]:pb-3 min-[760px]:border-r min-[760px]:pr-3"
           aria-label="项目目录"
           ref={treeRef}
           onScroll={event => {
+            treeTop.current = event.currentTarget.scrollTop
             if (position.files) position.files.treeTop = event.currentTarget.scrollTop
           }}
         >
-          <button
-            type="button"
-            className={`mb-1 w-full rounded-md px-2.5 py-1 text-left hover:bg-accent-soft ${
-              current || recent ? '' : 'bg-accent-soft text-link'
-            }`}
-            aria-current={current || recent ? undefined : 'true'}
-            onClick={() => selectFolder(null)}
-          >
-            全部文件
-          </button>
-          <button type="button" aria-current={recent ? 'true' : undefined}
-            className={'mb-2 w-full rounded-md px-2.5 py-1 text-left hover:bg-accent-soft ' +
-              (recent ? 'bg-accent-soft text-link' : '')}
-            onClick={() => { selectFolder(null); clearFilters(); setRecent(true) }}>
-            最近文件
-          </button>
+          <div className="grid gap-1 border-b border-line pb-2 mb-1 text-left">
+            <button className="btn-link text-left" onClick={() => selectFolder(null, { recent: true })}>最近文件</button>
+            <button className="btn-link text-left" onClick={() => selectFolder(null, { all: true, onlyFavorites: true })}>我的收藏</button>
+            <button className="btn-link text-left" onClick={() => selectFolder(null, { all: true })}>全部文件</button>
+            <button className="btn-link text-left" onClick={() => selectFolder(null)}>根目录</button>
+          </div>
           {folderList(tree.folders)}
-        </nav>
+        </nav></SidePanel>}
 
         <div
-          className={`min-w-0 self-stretch rounded-md ${dropping ? 'dropping' : ''}`}
+          className={`workspace-content order-first flex flex-col ${dropping ? 'dropping' : ''}`}
           data-action="file-panel"
           onDragOver={(event) => {
             if (!isFileDrag(event.dataTransfer)) return
@@ -717,35 +799,31 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="min-w-0 break-all">{recent ? '最近文件' : current?.label ?? '全部文件'}</h3>
+            <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap" aria-label="目录路径">
+              <button title="后退" disabled={!history.current.back.length} onClick={() => travel('back')}><Icon name="left" /></button>
+              <button title="前进" disabled={!history.current.forward.length} onClick={() => travel('forward')}><Icon name="right" /></button>
+              <button title="上级目录" disabled={!current && !flat} onClick={() => selectFolder(current?.node.parentId ?? null)}><Icon name="up" /></button>
+              <button className="btn-link" onClick={() => selectFolder(null)}>根目录</button>
+              {flat && <span>/ {recent ? '最近文件' : onlyFavorites ? '我的收藏' : '全部文件'}</span>}
+              {crumbs.map(node => <button key={node.id} className="btn-link max-w-40 shrink-0 truncate" title={node.name}
+                onClick={() => selectFolder(node.id)}>/ {node.name}</button>)}
+            </nav>
             <input
               type="search"
               className="input !w-[220px]"
-              placeholder="搜索当前范围"
+              placeholder={recursive && !flat ? "搜索当前目录与子目录" : "搜索当前范围"}
               aria-label="搜索文件"
               value={query}
               onChange={event => { setPage(0); setQuery(event.target.value) }}
             />
           </div>
 
-          <p className="hint mt-2">点击文件行后按空格预览 · 双击文件名打开</p>
-          {recent && <p className="hint mt-2">本项目最近预览、打开、导入、关联或更新的 20 个可用文件</p>}
-          {current && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setDialog({ type: 'rename-folder', folder: current.node })}
-              >
-                重命名目录
-              </button>
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteFolder(current)}>
-                删除目录
-              </button>
-            </div>
-          )}
-
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+            {!flat && <label><input type="checkbox" checked={recursive} onChange={e => { setPage(0); setRecursive(e.target.checked) }} /> 搜索含子目录</label>}
+            {current && <MoreActions text="目录操作" label="目录操作" items={[
+              ['重命名目录', () => setDialog({ type: 'rename-folder', folder: current.node })],
+              ['删除目录', () => deleteFolder(current)]
+            ]} />}
             <button
               type="button"
               className="btn btn-sm"
@@ -772,28 +850,20 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
             </button>
           </div>
 
-          {selected.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2" data-action="bulk-bar">
-            <small className="hint">已选 {selected.length} 项</small>
-            {visible.length > PAGE_SIZE && <>
-              <button className="btn-link text-sm" onClick={() => setChecked(new Set(visible.map(file => file.id)))}>
-                全选筛选结果（{visible.length}）
-              </button>
-              <button className="btn-link text-sm" onClick={() => setChecked(new Set())}>取消全选</button>
-            </>}
-            {bulkActions.map((action) => (
-              <button
-                key={action.label}
-                type="button"
-                className={action.label === '批量删除' ? 'btn btn-sm btn-danger' : 'btn btn-sm'}
-                onClick={action.run}
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>}
-
-          {pager}
-          {visible.length === 0 ? (
+          <div className="file-grid" ref={tableRef} data-project-scroll onScroll={e => {
+            if (position.files) position.files.tableLeft = e.currentTarget.scrollLeft
+          }}>
+          {currentPage === 0 && children.map(node => <button key={node.id} title={node.name}
+            onKeyDown={event => {
+              if (event.key !== 'F2') return
+              event.preventDefault()
+              setDialog({ type: 'rename-folder', folder: node })
+            }}
+            className="block w-full truncate border-b border-line py-2 text-left hover:bg-accent-soft"
+            {...folderDropHandlers(node.id)} onDoubleClick={() => selectFolder(node.id)}
+            onClick={event => { if (!event.detail) selectFolder(node.id) }}>
+            <Icon name="projects" /> {node.name}</button>)}
+          {!children.length && visible.length === 0 ? (
             keyword || activeTag || onlyFavorites
               ? <EmptyState icon="search" title="没有匹配的文件">
                   <button className="btn-link" onClick={clearFilters}>清空筛选</button>
@@ -801,11 +871,8 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
               : <EmptyState icon="projects" title={recent ? '暂无最近文件' : '此处暂无文件'}>
                   拖入电脑上的文件，或<button className="btn-link" onClick={startImport}>导入文件</button>
                 </EmptyState>
-          ) : (
-            <div className="mt-3 overflow-x-auto" ref={tableRef}
-              onScroll={event => {
-                if (position.files) position.files.tableLeft = event.currentTarget.scrollLeft
-              }}>
+          ) : visible.length > 0 && (
+            <div>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -837,9 +904,12 @@ export default function ProjectFilesTab({ projectId }: { projectId: number }) {
               </table>
             </div>
           )}
+          </div>
+          <small className="hint" title="方向键切换文件 · 空格预览 · Alt+Enter 详情 · F2 重命名 · F5 刷新">{children.length} 个目录 · {visible.length} 个文件 · 已选 {selected.length} 项
+            （{(selected.reduce((sum, file) => sum + file.size, 0) / 1024).toFixed(1)} KiB） · 空格预览</small>
           {pager}
         </div>
-      </section>
+      </div>
 
       {menu && target && <ActionMenu key={target.id} label="文件操作" x={menu.x} y={menu.y}
         close={() => setMenu(null)} items={actions(target)} />}

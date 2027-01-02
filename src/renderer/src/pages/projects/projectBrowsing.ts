@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect } from 'react'
 import type { ProjectStatus } from '@shared/api'
 import type { ProjectTab, RouteState } from '../../navigation'
 import { onLabelChange } from '../../labelChanges'
@@ -16,9 +16,12 @@ interface ProjectPosition {
     query: string
     page?: number
     focusId?: number
+    all?: boolean
+    recursive?: boolean
     recent?: boolean
     onlyFavorites: boolean
     tag: string
+    checked?: number[]
     collapsed: number[]
     treeTop: number
     tableLeft: number
@@ -77,27 +80,15 @@ onLabelChange((previous, next) => {
 
 /** 等异步内容挂载后只恢复一次。刷新数据或改变筛选时不强行拉回原位置。 */
 export function useProjectScroll(id: number, tab: ProjectTab, ready = true) {
-  const restored = useRef(false)
   useLayoutEffect(() => {
-    if (!ready || restored.current) return
-    const main = document.querySelector<HTMLElement>('.app-main')
+    if (!ready) return
+    const main = document.querySelector<HTMLElement>('[data-project-scroll]') ??
+      document.querySelector<HTMLElement>('.project-body')
     if (!main) return
-    main.scrollTop = positionOf(id).scroll[tab] ?? 0
-    restored.current = true
-  }, [ready, id, tab])
-  useLayoutEffect(() => {
-    const main = document.querySelector<HTMLElement>('.app-main')
     const state = positionOf(id)
-    if (!main) return
-    // 卸载时页头可能已被移除，浏览器会调整 scrollTop，故在滚动过程中记录。
-    const remember = () => {
-      if (restored.current) state.scroll[tab] = main.scrollTop
-    }
+    main.scrollTop = state.scroll[tab] ?? 0
+    const remember = () => { state.scroll[tab] = main.scrollTop }
     main.addEventListener('scroll', remember)
-    return () => {
-      main.removeEventListener('scroll', remember)
-      if (restored.current) main.scrollTop = 0
-      restored.current = false
-    }
-  }, [id, tab])
+    return () => main.removeEventListener('scroll', remember)
+  }, [id, tab, ready])
 }

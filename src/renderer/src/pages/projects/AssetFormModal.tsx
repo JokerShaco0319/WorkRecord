@@ -77,6 +77,7 @@ interface PropertyRow {
 export default function AssetFormModal({
   projectId,
   hardware,
+  point,
   asset,
   subtypes,
   takenTitles,
@@ -85,6 +86,7 @@ export default function AssetFormModal({
 }: {
   projectId: number
   hardware: boolean
+  point?: { x: number; y: number }
   /** 传入则为编辑 */
   asset?: AssetItem
   subtypes: AssetSubtypeItem[]
@@ -143,6 +145,7 @@ export default function AssetFormModal({
       }
 
       const saved = await window.api.assets.save(projectId, {
+        ...point,
         id: asset?.id ?? null,
         isHardware: hardware,
         subtypeName,

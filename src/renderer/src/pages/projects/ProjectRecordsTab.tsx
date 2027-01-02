@@ -57,6 +57,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
 
   function change(patch: Partial<typeof initial>) {
     const next = { ...view, ...patch }
+    position.scroll.records = 0
     position.records = next
     setView(next)
   }
@@ -266,6 +267,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
           {!calendar && <button className="btn btn-sm" onClick={() => setSelectedDay(today)}>今天</button>}
         </div>
       )}
+      <div className="records-scroll" data-project-scroll>
       {invalid ? (
         <p role="alert" className="form-error">起始日期不能晚于结束日期</p>
       ) : loadError ? (
@@ -292,6 +294,7 @@ export default function ProjectRecordsTab({ project }: { project: ProjectSummary
           )}
         </section>
       )}
+      </div>
     </>
   )
 }

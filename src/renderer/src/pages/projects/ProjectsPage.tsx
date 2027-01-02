@@ -33,7 +33,7 @@ export default function ProjectsPage() {
     projectList.status = status
   }, [keyword, status])
   useLayoutEffect(() => {
-    const main = document.querySelector<HTMLElement>('.app-main')
+    const main = document.querySelector<HTMLElement>('.project-list-scroll')
     if (!main || !ready) return
     main.scrollTop = projectList.top
     const remember = () => { projectList.top = main.scrollTop }
@@ -119,6 +119,7 @@ export default function ProjectsPage() {
         </button>
       </div>
 
+      <div className="project-list-scroll">
       {loadError ? (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <p className="form-error" role="alert">
@@ -169,6 +170,7 @@ export default function ProjectsPage() {
           )
         })
       )}
+      </div>
     </>
   )
 }

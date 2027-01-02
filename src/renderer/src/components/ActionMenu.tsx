@@ -82,7 +82,7 @@ export function ActionMenu({ label, x, y, items, close }: {
   )
 }
 
-export function MoreActions({ label, items }: { label: string; items: [string, () => void][] }) {
+export function MoreActions({ label, text, items }: { label: string; text?: string; items: [string, () => void][] }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
   function open(button: HTMLButtonElement) {
     button.focus({ preventScroll: true })
@@ -98,7 +98,7 @@ export function MoreActions({ label, items }: { label: string; items: [string, (
         open(event.currentTarget)
       }}
       onClick={event => point ? setPoint(null) : open(event.currentTarget)}>
-      <Icon name="more" />更多
+      <Icon name="more" />{text ?? "更多"}
     </button>
     {point && <ActionMenu label={label} {...point} items={items} close={() => setPoint(null)} />}
   </>

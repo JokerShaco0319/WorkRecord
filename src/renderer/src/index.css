@@ -455,16 +455,6 @@
     max-width: 100%;
   }
 
-  .app-page:has(> .file-browser) {
-    display: flex;
-    flex-direction: column;
-    min-height: 100%;
-  }
-
-  .file-browser {
-    flex: 1 0 auto;
-  }
-
   .settings-tabs {
     display: flex;
     flex-wrap: wrap;
@@ -588,33 +578,6 @@
     }
   }
 
-  .report-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-    margin-top: 16px;
-  }
-
-  @media (min-width: 760px) and (max-width: 1049px) {
-    .report-layout {
-      grid-template-columns: 310px minmax(0, 1fr);
-      gap: 12px;
-    }
-    .report-layout [data-date] { padding-block: 4px; }
-    .report-layout [data-action='report-week'] { padding-inline: 0; }
-  }
-
-  @media (min-width: 1050px) {
-    .report-layout {
-      grid-template-columns: minmax(330px, 36%) minmax(0, 1fr);
-    }
-
-    .report-layout [data-date] {
-      min-height: clamp(36px, 5.4vh, 74px);
-    }
-  }
-
   .app-page:has(> .workbench-layout) {
     display: flex;
     flex-direction: column;
@@ -666,12 +629,6 @@
     .app-page:has(> .workbench-layout) button[aria-pressed='true'] {
       color: var(--link);
       background: var(--primary-soft);
-    }
-  }
-
-  @media (min-width: 1460px) {
-    .report-layout {
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     }
   }
 
@@ -1054,3 +1011,115 @@
   color: var(--link);
   background: var(--primary-soft);
 }
+
+/* Project header stays outside the active tab's scroll port. */
+.app-page:has(> .project-body) { height:100%; display:flex; flex-direction:column; padding-block:12px; }
+.app-page:has(> .project-body) > :not(.project-body) { flex:none }
+.project-tabs.settings-tabs { margin:6px 0 10px; gap:4px 16px; }
+.project-body { flex:1; min-height:0; overflow:auto; scroll-padding:8px; }
+.project-body[data-tab=files] { display:flex; flex-direction:column; gap:8px }
+.workspace-split { flex:1; min-height:0; display:flex; position:relative; container-type:inline-size }
+.workspace-content { min-width:0; flex:1; overflow:auto; padding-right:8px }
+.workspace-side { position:relative; display:flex; flex-direction:column; width:var(--panel-width); max-width:70%; background:var(--surface); border-left:1px solid var(--border); padding-left:10px }
+.workspace-side > :last-child { overflow:auto; min-height:0; flex:1 }
+.panel-divider { position:absolute; left:-4px; top:0; width:8px; height:100%; cursor:col-resize; touch-action:none }
+.panel-divider:hover { background:var(--primary-soft) }
+@container (width < 960px) {
+  .workspace-side { position:absolute; inset:0 0 0 auto; z-index:5; box-shadow:-6px 0 18px #0002; padding-right:8px }
+}
+.folder-row { display:grid; grid-template-columns:22px minmax(86px,1fr); align-items:center; min-height:30px }
+.folder-row button { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.folder-row > :first-child { display:grid; place-items:center; height:28px }
+.file-grid { min-width:0; flex:1; overflow:auto; }
+.file-grid thead { position:sticky; top:0; background:var(--surface); z-index:1 }
+.file-grid tr:focus-within { background:var(--primary-soft) }
+
+
+.folder-row svg, .file-grid button svg { display:inline-block; vertical-align:middle }
+.workspace-content > :not(.file-grid) { flex-shrink:0 }
+.file-grid { min-height:110px }
+.file-grid [data-preview-name] { white-space:nowrap; max-width:clamp(135px,25vw,500px); overflow:hidden; text-overflow:ellipsis }
+
+
+.asset-workspace, .graph-frame { display:flex; flex-direction:column; gap:6px; min-height:0 }
+.asset-workspace { height:100%; position:relative; container-type:inline-size }
+.asset-workspace:has([data-full=true]) { position:fixed; inset:0; z-index:20; padding:12px; background:var(--surface) }
+.asset-actions, .graph-tools { display:flex; gap:6px; align-items:center; flex:none; overflow-x:auto; white-space:nowrap }
+.graph-tools > *, .asset-actions > * { flex-shrink:0 }
+.graph-tools { order:2; padding:3px 0 }
+.graph-tools select.input { max-width:165px }
+.asset-workspace .btn { padding:5px 9px; font-size:13px }
+.asset-workspace [aria-label="最近访问的资产"] { margin:0; flex-wrap:nowrap; overflow:auto; white-space:nowrap; flex:none }
+.asset-workspace [aria-label="最近访问的资产"] > * { flex:none }
+.asset-list, .graph-frame { flex:1; min-height:140px; overflow:auto }
+.asset-filters select.input { max-width:40% }
+.asset-filters input { min-width:80px }
+.asset-filters button { white-space:nowrap }
+@container (width >= 960px) {
+.asset-filters { position:absolute; right:0; top:0; max-width:46% }
+.asset-actions { min-height:38px; max-width:53% }
+}
+
+
+.app-page:has(> .project-list-scroll, > .reports-split, > [role=tabpanel]),
+.project-body[data-tab=records], .report-content {
+ display:flex; flex-direction:column; height:100%; min-width:0; min-height:0;
+}
+.report-content { flex:1; padding-right:10px }
+.project-list-scroll, .records-scroll, .report-scroll, .app-page > [role=tabpanel] {
+ min-height:0; flex:1; overflow:auto; padding:4px; scroll-padding-block:8px 64px;
+}
+.project-body[data-tab=records] > div:not(.records-scroll) { margin-bottom:6px; flex:none }
+.records-scroll { min-height:120px }
+.shortcut-list .setting-actions, .modal-actions {
+ position:sticky; bottom:0; z-index:2; background:var(--surface); padding-block:10px; border-top:1px solid var(--border);
+}
+.modal-body { scroll-padding-block:12px 74px }
+.modal-header h2 { overflow:auto; max-height:12vh }
+[data-action=search-modal] .modal-body { display:flex; flex-direction:column }
+[data-action=search-modal] .modal-body > :not(:last-child) { flex:none }
+[data-action=search-modal] .modal-body > div.overflow-y-auto { flex:1 1 auto; min-height:72px; scroll-padding-top:38px }
+[data-group] h3, [data-action=week-timeline] > :first-child, [data-action=todo-board] > :first-child,
+[data-quadrant] > :first-child, .project-body .settings-list > section > h2 {
+ position:sticky; top:0; z-index:2; background:var(--surface); padding-block:5px;
+}
+[data-action=todo-board] > :first-child { z-index:3; flex-wrap:nowrap; overflow-x:auto; white-space:nowrap; height:48px }
+[data-action=todo-board] > :first-child > * { flex:none }
+[data-quadrant] > :first-child { top:48px }
+.work-todos { scroll-padding-top:96px }
+.work-feed { scroll-padding-top:64px }
+.workspace-split .workspace-side { order:1 }
+.workspace-side button:focus-visible, .file-grid tr:focus-visible { outline-offset:-2px }
+@container (width < 1100px) {
+ .graph-tools small { display:none }
+ .graph-tools select.input { max-width:122px }
+ .graph-tools { gap:4px }
+ .graph-tools .btn { padding-inline:6px }
+}
+
+
+.report-content { min-width:0 }
+.reports-split .workspace-side { min-width:min(324px,92%) }
+.graph-frame .graph-tools { max-width:100% }
+.asset-workspace:has([data-full=true]) { container-type:normal }
+.asset-workspace:has([data-full=true]) .asset-actions { max-width:none }
+.asset-workspace:has([data-full=true]) .asset-filters { position:static; max-width:none }
+.file-grid button[title] svg { flex:none }
+[data-tab=files] > :first-child { flex-wrap:nowrap; overflow:auto; flex-shrink:0 }
+[data-tab=files] > :first-child button { white-space:nowrap; flex:none }
+[data-action=bulk-bar] { white-space:nowrap }
+
+
+.graph-frame { container-type:inline-size }
+.graph-tools small { white-space:normal }
+.asset-workspace:has([data-full=true]) .graph-tools small { display:none }
+.asset-actions [data-action=copy-countdown] { max-width:160px; overflow:hidden; text-overflow:ellipsis }
+@container (width < 790px) {
+ .graph-tools select.input { max-width:108px }
+ .graph-tools .btn { padding-inline:5px }
+}
+.workspace-content .file-grid { scroll-padding-top:44px }
+.workspace-content [aria-label=目录路径] > button { flex-shrink:0 }
+.workspace-content [aria-label=目录路径] > button:disabled { opacity:.35 }
+.workspace-side .modal-actions { bottom:0 }
+.app-page:has(.asset-workspace) .project-body { scroll-padding-top:0 }

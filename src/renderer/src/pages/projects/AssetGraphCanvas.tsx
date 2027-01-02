@@ -1,3 +1,6 @@
+import { nodeAt } from './workspace'
+import { SidePanel, usePanel } from '../../components/SidePanel'
+import { ActionMenu, MoreActions } from '../../components/ActionMenu'
 import { Icon } from '../../components/Ui'
 /**
  * 资产关系图画布：SVG 连线 + HTML 节点，交互与工作台原型一致。
@@ -156,6 +159,7 @@ function bezier(from: Point, to: Point): string {
 }
 
 export default function AssetGraphCanvas({
+  onCreate,
   projectId,
   assets,
   relations,
@@ -175,6 +179,7 @@ export default function AssetGraphCanvas({
   onDelete,
   onMoveNodes
 }: {
+  onCreate: (hardware: boolean, point: Point) => void
   projectId: number
   assets: AssetItem[]
   relations: AssetRelationItem[]
@@ -210,6 +215,8 @@ export default function AssetGraphCanvas({
   const [highlight, setHighlight] = useState(false)
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [selectMode, setSelectMode] = useState(false)
+  const panel = usePanel('assetInspector', 320)
+  const [menu, setMenu] = useState<{ x: number; y: number; point: Point } | null>(null)
   const [full, setFull] = useState(false)
   const [dragged, setDragged] = useState<Map<number, Point> | null>(null)
   const [rubber, setRubber] = useState<Rect | null>(null)
@@ -270,10 +277,11 @@ export default function AssetGraphCanvas({
     if (!stage || !point) return
     onActivate(id)
     setHighlight(true)
+    const z = cameraRef.current.z
     applyCamera({
-      x: stage.clientWidth / 2 - point.x - NODE_W / 2,
-      y: stage.clientHeight / 2 - point.y - NODE_H / 2,
-      z: 1,
+      x: stage.clientWidth / 2 - (point.x + NODE_W / 2) * z,
+      y: stage.clientHeight / 2 - (point.y + NODE_H / 2) * z,
+      z,
       fit: false
     })
   }
@@ -292,6 +300,7 @@ export default function AssetGraphCanvas({
   useEffect(() => {
     const stage = stageRef.current!
     function onWheel(event: WheelEvent): void {
+      if (!full && !event.ctrlKey) return
       event.preventDefault()
       const rect = stage.getBoundingClientRect()
       zoomBy(
@@ -311,19 +320,29 @@ export default function AssetGraphCanvas({
       stage.removeEventListener('wheel', onWheel)
       observer.disconnect()
     }
-  }, [])
+  }, [full])
 
   useEffect(() => {
-    if (!full) return
-    function onKeyDown(event: KeyboardEvent): void {
-      // 捕获阶段判断：弹窗打开时 Esc 归弹窗处理
-      if (event.key !== 'Escape' || document.querySelector('[aria-modal="true"]')) return
-      event.preventDefault()
-      setFull(false)
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.isComposing || document.querySelector('[aria-modal=true],[role=menu]')) return
+      if (event.key === 'Escape') {
+        if (gestureRef.current) {
+          gestureRef.current = null
+          setRubber(null)
+          setDragged(null)
+          setPreview(null)
+        } else if (picked.size || selectMode) {
+          setPicked(new Set())
+          setSelectMode(false)
+        } else if (panel.open) panel.show(false)
+        else if (full) setFull(false)
+        else return
+        event.preventDefault()
+      }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [full])
+  })
 
   useLayoutEffect(() => {
     const canvas = miniRef.current
@@ -399,8 +418,10 @@ export default function AssetGraphCanvas({
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     const target = event.target as Element
     // 连线与小地图自行处理点击
-    if (event.button !== 0 || gestureRef.current || target.closest('g,canvas')) return
-    const box = target.closest<HTMLElement>('[data-node-id]')
+    if ((event.button !== 0 && event.button !== 1) || gestureRef.current || target.closest('g,canvas')) return
+    event.currentTarget.focus({ preventScroll: true })
+    if (event.button === 1) event.preventDefault()
+    const box = event.button === 1 ? null : target.closest<HTMLElement>('[data-node-id]')
     const nodeId = box ? Number(box.dataset.nodeId) : null
     let group = selectedSet
 
@@ -421,7 +442,7 @@ export default function AssetGraphCanvas({
 
     const kind =
       nodeId === null
-        ? selectMode || event.shiftKey
+        ? event.button === 0 && (selectMode || event.shiftKey)
           ? 'marquee'
           : 'pan'
         : target.closest('[data-port="output"]')
@@ -442,7 +463,7 @@ export default function AssetGraphCanvas({
       latest: null,
       moved: false
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
+    ;(box ?? event.currentTarget).setPointerCapture(event.pointerId)
   }
 
   function onPointerMove(event: ReactPointerEvent): void {
@@ -506,14 +527,15 @@ export default function AssetGraphCanvas({
     setPreview(null)
 
     // 点击空白处取消高亮与选择
-    if (gesture.nodeId === null && !gesture.moved) {
+    if (!cancelled && gesture.nodeId === null && !gesture.moved) {
       setHighlight(false)
       setPicked(new Set())
     }
-    if (gesture.latest) {
+    if (gesture.latest && !cancelled) {
       onMoveNodes(gesture.latest)
       setDragged(null)
     }
+    if (cancelled) setDragged(null)
     if (gesture.kind !== 'link' || cancelled) return
 
     const box = document
@@ -555,11 +577,9 @@ export default function AssetGraphCanvas({
 
   return (
     <section
-      className={`card mt-2 ${full ? 'fixed inset-0 z-20 !m-0 flex flex-col overflow-auto !rounded-none' : ''}`}
-      data-action="asset-graph"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <small className="hint">拖动画布平移，滚轮缩放。拖动右侧圆点连线，点连线编辑。</small>
+      className="graph-frame" data-full={full} data-action="asset-graph">
+      <div className="graph-tools">
+        <button className="btn" aria-expanded={panel.open} onClick={() => panel.show(!panel.open)}>详情</button>
         <select
           className="input !w-auto max-w-[245px]"
           aria-label="定位资产"
@@ -575,9 +595,6 @@ export default function AssetGraphCanvas({
             </option>
           ))}
         </select>
-      </div>
-
-      <div className="my-2 flex flex-wrap items-center gap-2">
         <button type="button" className="btn" aria-label="缩小" onClick={() => zoomBy(0.8)}>
           <Icon name="minus" />
         </button>
@@ -585,19 +602,12 @@ export default function AssetGraphCanvas({
         <button type="button" className="btn" aria-label="放大" onClick={() => zoomBy(1.25)}>
           <Icon name="plus" />
         </button>
-        <button type="button" className="btn" onClick={autoLayout}>
-          自动布局
-        </button>
-        <button type="button" className="btn" onClick={() => fitBoard()}>
-          适应窗口
-        </button>
-        <button type="button" className="btn" onClick={() => setHighlight(false)}>
-          取消高亮
-        </button>
-      </div>
-      <div className="my-2 flex flex-wrap items-center gap-2">
-        {full && <button type="button" className="btn" data-action="graph-lock"
-          onClick={() => void window.api.security.lock().catch(toast.error)}>锁定</button>}
+        <button type="button" className="btn" onClick={() => fitBoard()}>适应窗口</button>
+        <MoreActions label="画布操作" items={[
+          ['自动布局', autoLayout],
+          ['取消高亮', () => setHighlight(false)],
+          ['清空选择', () => { setPicked(new Set()); setHighlight(false) }]
+        ]} />
         <button type="button" className="btn" onClick={() => setFull(!full)}>
           {full ? '退出全屏' : '全屏'}
         </button>
@@ -611,30 +621,30 @@ export default function AssetGraphCanvas({
         </button>
         <button
           type="button"
-          className="btn"
-          onClick={() => {
-            setPicked(new Set())
-            setHighlight(false)
-          }}
-        >
-          清空选择
-        </button>
-        <button
-          type="button"
           className="btn btn-primary"
           disabled={selected.length === 0 || exporting}
           onClick={() => void exportSelected()}
         >
           加密导出 · {selected.length}
         </button>
-        <small className="hint">Shift + 拖动框选，拖动选中节点一起移动</small>
+        <small className="hint">{full ? '滚轮' : 'Ctrl + 滚轮'}缩放 · Shift 拖动框选 · F 适应</small>
       </div>
-
+      <div className="workspace-split" ref={panel.root}>
       <div
-        ref={stageRef}
-        className={`relative cursor-grab touch-none overflow-hidden rounded-[9px] border border-line bg-[radial-gradient(#d2d9e6_1px,transparent_1px)] bg-size-[17px_17px] select-none active:cursor-grabbing dark:bg-[radial-gradient(#2e3a52_1px,transparent_1px)] ${
-          full ? 'min-h-[200px] flex-1' : 'h-[max(280px,56dvh)]'
-        }`}
+        ref={stageRef} tabIndex={0}
+        onKeyDown={e => {
+          if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) fitBoard()
+        }}
+        onContextMenu={e => {
+          e.preventDefault()
+          if ((e.target as Element).closest('canvas,g,[data-node-id]')) return
+          const rect = e.currentTarget.getBoundingClientRect()
+          setMenu({ x: e.clientX, y: e.clientY, point: nodeAt({
+            x: e.clientX - rect.left - e.currentTarget.clientLeft,
+            y: e.clientY - rect.top - e.currentTarget.clientTop
+          }, camera) })
+        }}
+        className="relative min-w-0 flex-1 cursor-grab touch-none overflow-hidden rounded-[9px] border border-line bg-[radial-gradient(#d2d9e6_1px,transparent_1px)] bg-size-[17px_17px] select-none active:cursor-grabbing dark:bg-[radial-gradient(#2e3a52_1px,transparent_1px)]"
         style={{ backgroundPosition: `${camera.x}px ${camera.y}px` }}
         data-action="asset-stage"
         onPointerDown={onPointerDown}
@@ -768,6 +778,7 @@ export default function AssetGraphCanvas({
             return (
               <div
                 key={asset.id}
+                onDoubleClick={() => onEdit(asset)}
                 data-node-id={asset.id}
                 data-state={[
                   isActive && 'active',
@@ -808,7 +819,8 @@ export default function AssetGraphCanvas({
         </div>
       </div>
 
-      <div className={`mt-4 [overflow-wrap:anywhere] ${full ? 'max-h-[22dvh] shrink-0 overflow-auto' : ''}`} data-action="asset-inspector">
+      {panel.open && <SidePanel panel={panel} title="资产详情">
+      <div className="break-all" data-action="asset-inspector">
         {active ? (
           <>
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2.5">
@@ -826,6 +838,7 @@ export default function AssetGraphCanvas({
                 </button>
               </div>
             </div>
+            <p className="hint mb-2">单击查看允许显示的字段，双击复制。Ctrl+B 复制账号或型号。</p>
             <AssetFieldList
               key={active.id}
               asset={active}
@@ -837,7 +850,10 @@ export default function AssetGraphCanvas({
         ) : (
           <p className="hint">暂无资产，请先新增账号或硬件</p>
         )}
+      </div></SidePanel>}
       </div>
+      {menu && <ActionMenu label="画布操作" x={menu.x} y={menu.y} close={() => setMenu(null)}
+        items={[['新增账号', () => onCreate(false, menu.point)], ['新增硬件', () => onCreate(true, menu.point)]]} />}
 
       {relationDraft && (
         <RelationDialog

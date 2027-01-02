@@ -104,7 +104,7 @@ export default function ProjectDetailPage({
         }
       />
       {loadError && <p className="form-error" role="alert">项目概览刷新失败：{loadError}</p>}
-      <div className={`settings-tabs items-center justify-between ${tab === 'settings' ? '' : 'mb-5'}`}>
+      <div className={`settings-tabs items-center justify-between project-tabs`}>
         {back}
         <nav className="flex flex-wrap gap-x-[inherit]" aria-label="项目标签页" onKeyDown={switchTab}>
           {TABS.map((item) => (
@@ -121,7 +121,7 @@ export default function ProjectDetailPage({
           ))}
         </nav>
       </div>
-      {renderTab()}
+      <div className="project-body" data-tab={tab} key={project.id + tab}>{renderTab()}</div>
     </>
   )
 }

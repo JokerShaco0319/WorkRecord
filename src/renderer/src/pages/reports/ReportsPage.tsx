@@ -1,3 +1,4 @@
+import { SidePanel, usePanel } from '../../components/SidePanel'
 import { Icon } from '../../components/Ui'
 /** 工作报告：左侧月历选周 / 月，右侧自动汇总、编辑、复制与导出 */
 import { ReportFilters } from './ReportFilters'
@@ -257,100 +258,8 @@ export default function ReportsPage({
         ? '已生成 · 已保存到本地数据库'
         : '自动汇总草稿'
 
-  return (
-    <>
-      {!embedded && <PageHeader title="工作报告" hint={KIND_LABELS[kind]} />}
-      <div className={embedded ? '' : 'report-layout'}>
-        {!embedded && <section
-          className="card w-full"
-          aria-label="报告月历"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label="上个月"
-              data-action="report-prev-month"
-              onClick={() => shiftCalendar(-1)}
-            >
-              <Icon name="left" />
-            </button>
-            <b>{calendarMonth}</b>
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label="下个月"
-              data-action="report-next-month"
-              onClick={() => shiftCalendar(1)}
-            >
-              <Icon name="right" />
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => shiftCalendar(0)}>
-              本月
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm ml-auto"
-              aria-pressed={kind === 'monthly'}
-              data-action="report-monthly"
-              onClick={() => choose('monthly', monthStartKey(calendarMonth))}
-            >
-              月报
-            </button>
-          </div>
-
-          <div className="mt-3 grid grid-cols-[repeat(7,minmax(24px,1fr))_66px] items-center gap-1 text-center">
-            {['一', '二', '三', '四', '五', '六', '日', '报告'].map((label) => (
-              <small key={label} className="hint">
-                {label}
-              </small>
-            ))}
-            {buildMonthGrid(calendarMonth).map((week) => (
-              <div key={week[0].weekStart} className="contents">
-                {week.map((cell) => {
-                  const selected = cell.date >= periodStart && cell.date <= periodEnd
-                  const marked = activeDates.has(cell.date)
-                  return (
-                    <button
-                      key={cell.date}
-                      type="button"
-                      title={cell.date}
-                      aria-label={cell.date + ' 日报'}
-                      data-date={cell.date}
-                      aria-pressed={selected}
-                      className={[
-                        'rounded-md border py-1.5',
-                        cell.date === today ? 'border-accent' : 'border-transparent',
-                        selected ? 'bg-accent-soft text-link' : 'hover:bg-surface-2',
-                        !selected && !cell.inMonth ? 'text-muted opacity-60' : '',
-                        marked ? 'shadow-[inset_0_-3px_0_var(--primary)]' : ''
-                      ].join(' ')}
-                      onClick={() => choose('daily', cell.date)}
-                    >
-                      {Number(cell.date.slice(8))}
-                    </button>
-                  )
-                })}
-                <button
-                  type="button"
-                  className="btn-link text-[13px] whitespace-nowrap"
-                  data-action="report-week"
-                  aria-label={week[0].weekStart + ' 起的周报'}
-                  onClick={() => choose('weekly', week[0].weekStart)}
-                >
-                  周报 <Icon name="link" />
-                </button>
-              </div>
-            ))}
-          </div>
-          <p className="hint mt-3">点击日期查看日报，蓝色下划线表示当天有记录</p>
-        </section>}
-
-        <section className="card" aria-label="报告内容">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <h2>{title}</h2>
-            {view && <small className="hint">{view.doc.recordCount} 条记录</small>}
-          </div>
+  const panel = usePanel('reportOptions', 370)
+  const optionsView = <>
           {options && (
             <div className="mt-3">
               <label className="flex flex-wrap items-center gap-2 text-sm">汇总方式
@@ -391,7 +300,20 @@ export default function ReportsPage({
               </div>}
             </div>
           )}
+  </>
+  return (
+    <>
+      {!embedded && <PageHeader title="工作报告" hint={KIND_LABELS[kind]} />}
+      <div className={embedded ? '' : 'workspace-split reports-split'} ref={panel.root}>
+        <section className={embedded ? "card" : "report-content"} aria-label="报告内容">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <h2>{title}</h2>
+            {view && <small className="hint">{view.doc.recordCount} 条记录</small>}
+          </div>
+          {embedded && optionsView}
           <div className="mt-3 flex flex-wrap gap-2">
+            {!embedded && <button className="btn" aria-expanded={panel.open}
+              onClick={() => panel.show(!panel.open)}>月历与设置</button>}
             <button
               type="button"
               className="btn btn-primary"
@@ -433,6 +355,7 @@ export default function ReportsPage({
             </button>
           </div>
 
+          <div className={embedded ? '' : 'report-scroll'}>
           {loadError && <p className="form-error mt-3">{loadError}</p>}
           {!view && !loadError && <p className="hint mt-3">正在加载…</p>}
           {view && (
@@ -473,7 +396,98 @@ export default function ReportsPage({
               )}
             </>
           )}
+          </div>
         </section>
+        {!embedded && panel.open && <SidePanel panel={panel} title="月历与设置">
+          <div>
+        {!embedded && <section
+          className="w-full"
+          aria-label="报告月历"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="上个月"
+              data-action="report-prev-month"
+              onClick={() => shiftCalendar(-1)}
+            >
+              <Icon name="left" />
+            </button>
+            <b>{calendarMonth}</b>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="下个月"
+              data-action="report-next-month"
+              onClick={() => shiftCalendar(1)}
+            >
+              <Icon name="right" />
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => shiftCalendar(0)}>
+              本月
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm ml-auto"
+              aria-pressed={kind === 'monthly'}
+              data-action="report-monthly"
+              onClick={() => { choose('monthly', monthStartKey(calendarMonth)); if (!panel.wide) panel.show(false) }}
+            >
+              月报
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-[repeat(7,minmax(24px,1fr))_66px] items-center gap-1 text-center">
+            {['一', '二', '三', '四', '五', '六', '日', '报告'].map((label) => (
+              <small key={label} className="hint">
+                {label}
+              </small>
+            ))}
+            {buildMonthGrid(calendarMonth).map((week) => (
+              <div key={week[0].weekStart} className="contents">
+                {week.map((cell) => {
+                  const selected = cell.date >= periodStart && cell.date <= periodEnd
+                  const marked = activeDates.has(cell.date)
+                  return (
+                    <button
+                      key={cell.date}
+                      type="button"
+                      title={cell.date}
+                      aria-label={cell.date + ' 日报'}
+                      data-date={cell.date}
+                      aria-pressed={selected}
+                      className={[
+                        'rounded-md border py-1.5',
+                        cell.date === today ? 'border-accent' : 'border-transparent',
+                        selected ? 'bg-accent-soft text-link' : 'hover:bg-surface-2',
+                        !selected && !cell.inMonth ? 'text-muted opacity-60' : '',
+                        marked ? 'shadow-[inset_0_-3px_0_var(--primary)]' : ''
+                      ].join(' ')}
+                      onClick={() => { choose('daily', cell.date); if (!panel.wide) panel.show(false) }}
+                    >
+                      {Number(cell.date.slice(8))}
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  className="btn-link text-[13px] whitespace-nowrap"
+                  data-action="report-week"
+                  aria-label={week[0].weekStart + ' 起的周报'}
+                  onClick={() => { choose('weekly', week[0].weekStart); if (!panel.wide) panel.show(false) }}
+                >
+                  周报 <Icon name="link" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="hint mt-3">点击日期查看日报，蓝色下划线表示当天有记录</p>
+        </section>}
+
+          {optionsView}
+          </div>
+        </SidePanel>}
       </div>
     </>
   )

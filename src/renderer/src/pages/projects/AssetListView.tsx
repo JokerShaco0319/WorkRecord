@@ -153,7 +153,7 @@ export default function AssetListView({
   const rows = assets.slice(current * ASSET_PAGE_SIZE, (current + 1) * ASSET_PAGE_SIZE)
 
   return (
-    <section className="card mt-2">
+    <section className="asset-list" data-project-scroll>
       {rows.length === 0 && <EmptyState icon="lock" title={filtered ? '没有匹配的资产' : '还没有资产'}>
         {filtered ? <button className="btn-link" onClick={onReset}>清空筛选</button>
           : '点击「新增账号」或「新增硬件」，也可以从「更多」导入加密文档。'}

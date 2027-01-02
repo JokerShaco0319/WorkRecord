@@ -1,11 +1,11 @@
 {
-  "version": "0.5.22",
-  "date": "2026-12-31",
-  "notes": "- 文件管理支持空格预览图片、文本与 PDF，支持翻页、大文件提示及缺失刷新。最近文件纳入预览记录，项目内最近资产仅显示类型与编号，锁定后清空。",
-  "sha256": "4b23cd13adb7179848bce62d33f3cdf671ce6f8eb241ff19b710bdf7a82f5253",
+  "version": "0.5.39",
+  "date": "2027-01-03",
+  "notes": "- 优化小窗、明暗主题与高缩放下的布局，修复切换项目页签后列表位置丢失。",
+  "sha256": "abca6bdf8ecdc7af449ec0b1fb2d25451f6d0725d1845421030db8ca1425b2a0",
   "downloads": {
-    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.22/WorkRecord-Setup-0.5.22.exe",
-    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.22/WorkRecord-Setup-0.5.22.exe",
-    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.22/WorkRecord-Setup-0.5.22.exe"
+    "github": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.39/WorkRecord-Setup-0.5.39.exe",
+    "gitcode": "https://gitcode.com/jokershaco/WorkRecord/releases/download/v0.5.39/WorkRecord-Setup-0.5.39.exe",
+    "default": "https://github.com/JokerShaco0319/WorkRecord/releases/download/v0.5.39/WorkRecord-Setup-0.5.39.exe"
   }
 }
